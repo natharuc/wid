@@ -6,13 +6,13 @@ export function MonthView({
   monthly,
   month,
   setMonth,
-  chooseDay,
+  openDay,
   context,
 }: {
   monthly: MonthReport;
   month: string;
   setMonth: (month: string) => void;
-  chooseDay: (day: string) => void;
+  openDay: (day: string) => void;
   context: string;
 }) {
   const offset = (new Date(`${month}-01T12:00:00Z`).getUTCDay() + 6) % 7;
@@ -69,7 +69,8 @@ export function MonthView({
             {monthly.days.map((item) => (
               <button
                 key={item.day}
-                onClick={() => chooseDay(item.day)}
+                onClick={() => openDay(item.day)}
+                aria-haspopup="dialog"
                 aria-label={`${Number(item.day.slice(8))}, ${item.humanMinutes ? hours(item.humanMinutes) : item.events ? 'time unknown' : 'no records'}`}
                 className={`btn h-auto min-h-20 flex-col gap-1 px-1 py-3 sm:min-h-24 sm:gap-2 ${item.events ? 'btn-soft btn-primary' : 'btn-ghost border-base-300'}`}
               >

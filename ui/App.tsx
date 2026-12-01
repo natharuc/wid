@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Info, X } from 'lucide-react';
-import { hours } from './api';
 import { localDay, isCalendarDay } from '../src/domain/time';
 import { MonthView } from './MonthView';
 import { DayOverview } from './DayOverview';
@@ -11,7 +10,8 @@ import { pageFromPath } from './navigation';
 import { TaskDetailPage } from './TaskDetailPage';
 import { useDashboard } from './useDashboard';
 import { useWorkContext } from './WorkContext';
-import { WorkDigestView } from './WorkDigestView';
+import { DayDetails } from './DayDetails';
+import { CalendarDayModal } from './CalendarDayModal';
 export function App() {
   const page = pageFromPath(window.location.pathname);
   const requestedDay = new URLSearchParams(window.location.search).get('day') ?? '';
@@ -19,7 +19,8 @@ export function App() {
     isCalendarDay(requestedDay) ? requestedDay : localDay(new Date().toISOString()),
   );
   const [month, setMonth] = useState(day.slice(0, 7));
-  const { context, href } = useWorkContext();
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const { context } = useWorkContext();
   const {
     snapshot,
     settings,
@@ -33,9 +34,6 @@ export function App() {
     reload,
   } = useDashboard(day, month, context);
   const timezone = settings?.timezone ?? 'America/Sao_Paulo';
-  const chooseDay = (day: string) => {
-    window.location.assign(href(`/?day=${day}`));
-  };
   return (
     <>
       <Shell page={page} taskCount={snapshot.tasks.length} timezone={timezone} contexts={contexts}>
@@ -63,34 +61,7 @@ export function App() {
               <DayOverview daily={daily} day={day} setDay={setDay} timezone={timezone} />
             )}
             {page === 'day' && daily && (
-              <>
-                <WorkDigestView
-                  digest={daily.digest}
-                  events={snapshot.events}
-                  timezone={timezone}
-                />
-                <details className="collapse collapse-arrow border border-base-300 bg-base-100">
-                  <summary className="collapse-title font-medium text-sm">
-                    History and agent runtime
-                  </summary>
-                  <div className="collapse-content space-y-5">
-                    <p className="text-xs text-base-content/60">
-                      Agent runtime and waiting are excluded from human work time.
-                    </p>
-                    <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                      <span>Agents: {hours(daily.minutes.agent_run)}</span>
-                      <span>Waiting / jobs: {hours(daily.minutes.wait)}</span>
-                    </div>
-                    <ActivityView
-                      page="day"
-                      day={day}
-                      snapshot={snapshot}
-                      daily={daily}
-                      timezone={timezone}
-                    />
-                  </div>
-                </details>
-              </>
+              <DayDetails day={day} daily={daily} snapshot={snapshot} timezone={timezone} />
             )}
             {page === 'tasks' && (
               <ActivityView
@@ -106,7 +77,7 @@ export function App() {
                 monthly={monthly}
                 month={month}
                 setMonth={setMonth}
-                chooseDay={chooseDay}
+                openDay={setSelectedDay}
                 context={context}
               />
             )}
@@ -120,6 +91,15 @@ export function App() {
           </>
         )}
       </Shell>
+      {page === 'month' && selectedDay && (
+        <CalendarDayModal
+          key={`${context}:${selectedDay}`}
+          day={selectedDay}
+          context={context}
+          timezone={timezone}
+          onClose={() => setSelectedDay(null)}
+        />
+      )}
     </>
   );
 }

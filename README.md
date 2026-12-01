@@ -30,7 +30,7 @@ wid agent cursor
 
 Open a **new agent session** to load MCP and its instructions. `npm install` does not modify global configuration; `wid setup` only detects clients. Activation is explicit and reversible.
 
-The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.2 is distributed through GitHub; it is not published to the npm registry.
+The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.3 is distributed through GitHub; it is not published to the npm registry.
 
 ### Update the installation
 
@@ -43,7 +43,7 @@ wid start --background
 wid --version
 ```
 
-Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.2, use `https://github.com/natharuc/wid/releases/download/v0.6.2/wid.tgz`.
+Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.3, use `https://github.com/natharuc/wid/releases/download/v0.6.3/wid.tgz`.
 
 You can also install from source, with an automatic local build:
 
@@ -72,6 +72,8 @@ npm install -g github:natharuc/wid
 ## Work summaries and evidence
 
 The dashboard opens with the daily summary. Each task shows up to three recent facts, with outcome, attribution, and sources. The first five tasks appear immediately; the rest can be expanded. Full history, agent execution, and waiting time are secondary. Task details begin with the latest factual summary.
+
+Selecting a day in the monthly calendar opens an extra-large dialog with the same daily details: human work time, work summary, evidence and expandable history. Closing it with the close button, Escape or the backdrop preserves the selected month and calendar page. Empty days keep work time unknown; failed requests can be retried within the dialog.
 
 The agent writes the summary through `work` in `wid_record_event`. For a neutral fact that does not change the task's current state, use `kind: "work_recorded"`. It also works on completed or cancelled tasks and when only the original day is known. Actual lifecycle events can include the same block. On creation, `work` is optional and its outcome must be `planned`.
 
