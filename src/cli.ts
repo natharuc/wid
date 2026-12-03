@@ -3,8 +3,14 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { defaultDataDir, agentIds } from './infrastructure/settings.js';
 import { rules } from './infrastructure/agent-rules.js';
-import { composition, ensureServer, isHealthy, runServer, serviceUrl } from './runtime.js';
+import { composition, ensureServer, runServer, supervise } from './runtime.js';
 import { runStdio } from './interface/stdio.js';
+import {
+  autostartCommand,
+  runtimeStatus,
+  startRuntime,
+  stopRuntime,
+} from './interface/runtime-commands.js';
 import { VERSION } from './version.js';
 
 async function main() {
@@ -25,7 +31,7 @@ async function main() {
   const { settings, agents } = composition(directory);
   if (values.help || command === 'help')
     return console.log(
-      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; starts local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid status\nwid stop\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nNo network exposure, telemetry or transcript collection.`,
+      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nNo network exposure, telemetry or transcript collection.`,
     );
   switch (command) {
     case 'setup':
@@ -34,8 +40,16 @@ async function main() {
       console.log('Use wid agent <id> or the dashboard to activate WID.');
       break;
     case 'start':
-      if (values.background) console.log(await ensureServer(directory));
-      else await runServer(directory);
+      await startRuntime(directory, !!values.background);
+      break;
+    case 'supervise':
+      await supervise(directory);
+      break;
+    case 'serve':
+      await runServer(directory);
+      break;
+    case 'autostart':
+      await autostartCommand(directory, target);
       break;
     case 'agent': {
       const id = z.enum(agentIds).parse(target);
@@ -80,20 +94,11 @@ async function main() {
       break;
     }
     case 'status':
-      console.log({
-        url: await serviceUrl(directory),
-        running: await isHealthy(await serviceUrl(directory), directory),
-        directory,
-      });
+      await runtimeStatus(directory);
       break;
-    case 'stop': {
-      const url = await serviceUrl(directory);
-      if (!(await isHealthy(url, directory)))
-        return console.log('WID is not running for this data directory.');
-      await fetch(`${url}/api/shutdown`, { method: 'POST', headers: { 'X-WID-Client': 'wid' } });
-      console.log('WID stopped.');
+    case 'stop':
+      await stopRuntime(directory);
       break;
-    }
     default:
       throw new Error('Unknown command. Use wid --help.');
   }

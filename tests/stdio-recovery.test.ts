@@ -1,0 +1,338 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer as createNetServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  StdioClientTransport,
+  getDefaultEnvironment,
+} from '@modelcontextprotocol/sdk/client/stdio.js';
+import { SettingsStore } from '../src/infrastructure/settings.js';
+import { instanceId, setDesiredState } from '../src/runtime.js';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+let build: string;
+const backendDirectories = new Set<string>();
+
+before(async () => {
+  build = await mkdtemp(join(root, 'node_modules', '.wid-stdio-test-'));
+  await promisify(execFile)(
+    process.execPath,
+    [
+      join(root, 'node_modules/typescript/bin/tsc'),
+      '-p',
+      join(root, 'tsconfig.server.json'),
+      '--outDir',
+      build,
+      '--declaration',
+      'false',
+    ],
+    { cwd: root, windowsHide: true, timeout: 60_000 },
+  );
+  await writeFile(join(build, 'package.json'), JSON.stringify({ type: 'module' }));
+});
+
+after(async () => {
+  if (backendDirectories.size)
+    throw new Error(`Temporary backends remain; preserving their CLI build at ${build}.`);
+  if (build) await rm(build, { recursive: true });
+});
+
+async function unusedPort() {
+  const server = createNetServer();
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const port = (server.address() as { port: number }).port;
+  await new Promise<void>((done, reject) =>
+    server.close((error) => (error ? reject(error) : done())),
+  );
+  return port;
+}
+
+async function exists(path: string) {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitFor(check: () => Promise<boolean>, message: string) {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if (await check()) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(message);
+}
+
+async function backendRunning(url: string, directory?: string) {
+  try {
+    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(400) });
+    const health = (await response.json()) as { service?: string; instanceId?: string };
+    return (
+      response.ok &&
+      health.service === 'wid' &&
+      (!directory || health.instanceId === instanceId(directory))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function stopBackend(url: string, directory: string) {
+  await waitFor(async () => {
+    if (await backendRunning(url, directory)) {
+      await fetch(`${url}/api/shutdown`, {
+        method: 'POST',
+        headers: { 'X-WID-Client': 'wid' },
+      }).catch(() => {});
+      return false;
+    }
+    return !(await exists(join(directory, 'service.lock')));
+  }, `Temporary backend did not stop; preserving ${directory}.`);
+}
+
+async function connect(directory: string) {
+  const client = new Client({ name: 'wid-recovery-test', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory],
+    env: getDefaultEnvironment(),
+    stderr: 'pipe',
+  });
+  let errors = '';
+  transport.stderr?.on('data', (chunk) => {
+    errors += String(chunk);
+  });
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    await client.close();
+    throw new Error(`Temporary MCP bridge did not connect: ${errors}`, { cause: error });
+  }
+  return { client, transport };
+}
+
+function textOf(result: unknown) {
+  return (result as { content: { text: string }[] }).content[0].text;
+}
+
+function decode<T>(result: unknown): T {
+  assert.notEqual((result as { isError?: boolean }).isError, true, textOf(result));
+  return JSON.parse(textOf(result)) as T;
+}
+
+async function session() {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-recovery-'));
+  const port = await unusedPort();
+  const settings = new SettingsStore(directory);
+  await settings.update((config) => ({
+    ...config,
+    port,
+    agents: { ...config.agents, codex: true },
+  }));
+  const url = `http://127.0.0.1:${port}`;
+  backendDirectories.add(directory);
+  let connected: Awaited<ReturnType<typeof connect>>;
+  try {
+    connected = await connect(directory);
+  } catch (error) {
+    await stopBackend(url, directory);
+    await rm(directory, { recursive: true });
+    backendDirectories.delete(directory);
+    throw error;
+  }
+  const { client, transport } = connected;
+  return {
+    directory,
+    url,
+    client,
+    transport,
+    close: async () => {
+      await client.close();
+      await stopBackend(url, directory);
+      await rm(directory, { recursive: true });
+      backendDirectories.delete(directory);
+    },
+  };
+}
+
+test('one stdio bridge recovers a stopped backend with concurrent requests and idempotent writes', async () => {
+  const current = await session();
+  const { client, transport, url, directory } = current;
+  try {
+    const created = decode<{ task: { id: string }; event: { id: string } }>(
+      await client.callTool({
+        name: 'wid_create_task',
+        arguments: {
+          title: 'Recover the same conversation',
+          context: 'Recovery QA',
+          idempotencyKey: 'recovery:create',
+        },
+      }),
+    );
+    const bridgePid = transport.pid;
+    await stopBackend(url, directory);
+    const update = {
+      name: 'wid_record_event',
+      arguments: {
+        taskId: created.task.id,
+        kind: 'progressed',
+        note: 'Checkpoint after recovering the temporary backend.',
+        idempotencyKey: 'recovery:checkpoint',
+      },
+    };
+    const [contexts, tasks, first, duplicate] = await Promise.all([
+      client.callTool({ name: 'wid_list_contexts', arguments: {} }),
+      client.callTool({ name: 'wid_list_tasks', arguments: { context: 'Recovery QA' } }),
+      client.callTool(update),
+      client.callTool(update),
+    ]);
+    assert.ok(
+      decode<{ name: string }[]>(contexts).some((context) => context.name === 'Recovery QA'),
+    );
+    assert.equal(decode<{ tasks: { id: string }[] }>(tasks).tasks[0].id, created.task.id);
+    const firstEvent = decode<{ event: { id: string } }>(first).event;
+    assert.equal(decode<{ event: { id: string } }>(duplicate).event.id, firstEvent.id);
+    const snapshot = decode<{ tasks: { id: string }[]; events: { id: string }[] }>(
+      await client.callTool({ name: 'wid_list_tasks', arguments: { context: 'Recovery QA' } }),
+    );
+    assert.deepEqual(
+      snapshot.tasks.map((task) => task.id),
+      [created.task.id],
+    );
+    assert.deepEqual(
+      snapshot.events.map((event) => event.id),
+      [created.event.id, firstEvent.id],
+    );
+    assert.equal(transport.pid, bridgePid);
+  } finally {
+    await current.close();
+  }
+});
+
+test('stdio recovery respects an explicit stop and resumes only after desired state is running', async () => {
+  const current = await session();
+  try {
+    const { client, directory, url, transport } = current;
+    const bridgePid = transport.pid;
+    await setDesiredState(directory, 'stopped');
+    await stopBackend(url, directory);
+    const stopped = await client.callTool({ name: 'wid_list_contexts', arguments: {} });
+    assert.equal(stopped.isError, true);
+    assert.match(textOf(stopped), /stopped explicitly/i);
+    assert.equal(await backendRunning(url, directory), false);
+    assert.equal(await exists(join(directory, 'service.lock')), false);
+    await setDesiredState(directory, 'running');
+    assert.deepEqual(
+      decode(await client.callTool({ name: 'wid_list_contexts', arguments: {} })),
+      [],
+    );
+    assert.equal(transport.pid, bridgePid);
+  } finally {
+    await current.close();
+  }
+});
+
+test('HTTP application failures are reported once without transport recovery retries', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-http-errors-'));
+  const port = await unusedPort();
+  await new SettingsStore(directory).update((config) => ({ ...config, port }));
+  let requests = 0;
+  let status = 400;
+  const server = createHttpServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/health') {
+      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory) }));
+      return;
+    }
+    requests++;
+    response.statusCode = status;
+    response.end(JSON.stringify({ error: 'Fixture rejected the application request.' }));
+  });
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  let client: Client | undefined;
+  try {
+    client = (await connect(directory)).client;
+    for (status of [400, 503]) {
+      const before = requests;
+      const result = await client.callTool({ name: 'wid_list_contexts', arguments: {} });
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /Fixture rejected/);
+      assert.equal(requests, before + 1);
+    }
+  } finally {
+    await client?.close();
+    await new Promise<void>((done, reject) =>
+      server.close((error) => (error ? reject(error) : done())),
+    );
+    await rm(directory, { recursive: true });
+  }
+});
+
+test('a lost mutation response keeps the exact payload and transport retries are bounded', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-lost-response-'));
+  const port = await unusedPort();
+  await new SettingsStore(directory).update((config) => ({ ...config, port }));
+  const received: string[] = [];
+  let failAll = false;
+  const server = createHttpServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/health') {
+      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory) }));
+      return;
+    }
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk) => {
+      body += chunk;
+    });
+    request.on('end', () => {
+      received.push(body);
+      if (received.length === 1 || failAll) {
+        response.destroy();
+        return;
+      }
+      response.end(JSON.stringify({ receivedKey: JSON.parse(body).input.idempotencyKey }));
+    });
+  });
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  let client: Client | undefined;
+  const input = {
+    taskId: '11111111-1111-4111-8111-111111111111',
+    kind: 'progressed',
+    note: 'A checkpoint with an immutable retry identity.',
+    idempotencyKey: 'recovery:lost-response',
+    sessionId: 'recovery:conversation',
+  };
+  try {
+    client = (await connect(directory)).client;
+    const result = decode<{ receivedKey: string }>(
+      await client.callTool({ name: 'wid_record_event', arguments: input }),
+    );
+    assert.equal(result.receivedKey, input.idempotencyKey);
+    assert.equal(received.length, 2);
+    assert.equal(received[0], received[1]);
+    assert.equal(JSON.parse(received[0]).source.sessionId, input.sessionId);
+    failAll = true;
+    const failed = await client.callTool({
+      name: 'wid_record_event',
+      arguments: { ...input, idempotencyKey: 'recovery:still-unavailable' },
+    });
+    assert.equal(failed.isError, true);
+    assert.equal(received.length, 4);
+    assert.equal(received[2], received[3]);
+  } finally {
+    await client?.close();
+    await new Promise<void>((done, reject) =>
+      server.close((error) => (error ? reject(error) : done())),
+    );
+    await rm(directory, { recursive: true });
+  }
+});

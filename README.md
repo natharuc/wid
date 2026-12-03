@@ -30,7 +30,22 @@ wid agent cursor
 
 Open a **new agent session** to load MCP and its instructions. `npm install` does not modify global configuration; `wid setup` only detects clients. Activation is explicit and reversible.
 
-The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.3 is distributed through GitHub; it is not published to the npm registry.
+The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.4 is distributed through GitHub; it is not published to the npm registry.
+
+### Automatic startup and recovery on Windows
+
+After installing the compiled package, enable the current user's startup task:
+
+```sh
+wid autostart install
+wid autostart status
+```
+
+This registers a hidden Windows Scheduled Task with limited privileges and a logon trigger, then starts an independent supervisor. It checks the backend every five seconds and restarts an exited backend with a bounded retry delay. Windows restarts the supervisor if it fails. Closing the terminal or agent chat does not stop this task. The computer must be on and the user signed in; shutdown and logout end the session. WID keeps the configured port, normally **4318**, and the same local URL and data directory.
+
+`wid stop` explicitly pauses recovery until `wid start` resumes it. `wid autostart remove` stops WID and removes only this installation's owned task; records and settings remain on disk. Installation never enables agents, opens public ports, or stores database credentials. A conflicting scheduler task or another application's port is preserved and reported. Automatic startup currently supports the default embedded database on Windows; other platforms can run WID in the foreground or background with their own process manager.
+
+`wid status` reports health, desired state, data directory, and log location. Diagnostics are written to `logs/backend.jsonl`, `logs/supervisor.jsonl`, and `logs/client.jsonl` in the data directory, with two rotated generations per file at approximately 256 KiB each. They contain runtime lifecycle and error summaries, without conversation contents or database connection URLs. Logging failures do not stop the service. The dashboard refreshes automatically and clears a transient connection error after a successful refresh; an existing stdio MCP connection also attempts recovery after transport failure. Explicitly stopped instances remain stopped.
 
 ### Update the installation
 
@@ -41,9 +56,11 @@ wid stop
 npm install -g --prefer-online https://github.com/natharuc/wid/releases/latest/download/wid.tgz
 wid start --background
 wid --version
+# If automatic startup was enabled, refresh its installed worker:
+wid autostart install
 ```
 
-Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.3, use `https://github.com/natharuc/wid/releases/download/v0.6.3/wid.tgz`.
+Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.4, use `https://github.com/natharuc/wid/releases/download/v0.6.4/wid.tgz`.
 
 You can also install from source, with an automatic local build:
 
@@ -123,12 +140,12 @@ Each time record is a **cumulative total for that task, day, and category**. Upd
 
 Categories:
 
-| Category | Meaning |
-| --- | --- |
-| `human_estimated` | Estimated human total for the task/day; requires a basis and confidence. |
-| `human_measured` | Measured human total or a total explicitly reported by the user for the task/day. |
-| `agent_run` | Total agent execution time; excluded from human hours. |
-| `wait` | Total waiting or job time; excluded from human hours. |
+| Category          | Meaning                                                                           |
+| ----------------- | --------------------------------------------------------------------------------- |
+| `human_estimated` | Estimated human total for the task/day; requires a basis and confidence.          |
+| `human_measured`  | Measured human total or a total explicitly reported by the user for the task/day. |
+| `agent_run`       | Total agent execution time; excluded from human hours.                            |
+| `wait`            | Total waiting or job time; excluded from human hours.                             |
 
 For each task/day, the human total is the **greater of measured and estimated time**. The estimated portion of the report is the positive difference between the total estimate and the measurement. Example: a 90-minute estimate with 30 measured minutes yields 90 human minutes: 30 measured + 60 estimated. If only an additional portion is estimated, submit the entire total as the estimate, including what was already measured.
 
@@ -195,15 +212,15 @@ The `references` field is available on creation. Use real links when known:
 
 To add links later, `wid_record_event` accepts `kind: "references_added"`, `taskId`, `references: [{label, url}]`, `note`, and `idempotencyKey`. The change is audited and does not duplicate the task. Repeated URLs are consolidated, and a task accepts up to 20 references. The dashboard recognizes Azure DevOps, GitHub, and Slack links; other destinations use the reference label. WID does not query these services or send messages when opening their links.
 
-| Tool | Use |
-| --- | --- |
-| `wid_list_tasks` | Find/reuse tasks and inspect their history. |
-| `wid_list_contexts` | List dynamic context names and task counts to reuse a name or choose another. |
-| `wid_create_task` | Record the intention to work. |
-| `wid_record_event` | Record progress, decisions, blockers, delivery, time, corrections, `context_changed`, `references_added`, or `historical_note`. |
-| `wid_estimate_day` | Revise a task/day's estimated human total, with a basis and confidence. |
-| `wid_report_day` | Query hours by task and daily coverage. |
-| `wid_report_month` | Query the monthly total, measured/estimated portions, and gaps. |
+| Tool                | Use                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `wid_list_tasks`    | Find/reuse tasks and inspect their history.                                                                                     |
+| `wid_list_contexts` | List dynamic context names and task counts to reuse a name or choose another.                                                   |
+| `wid_create_task`   | Record the intention to work.                                                                                                   |
+| `wid_record_event`  | Record progress, decisions, blockers, delivery, time, corrections, `context_changed`, `references_added`, or `historical_note`. |
+| `wid_estimate_day`  | Revise a task/day's estimated human total, with a basis and confidence.                                                         |
+| `wid_report_day`    | Query hours by task and daily coverage.                                                                                         |
+| `wid_report_month`  | Query the monthly total, measured/estimated portions, and gaps.                                                                 |
 
 `wid_estimate_day` example:
 
@@ -219,7 +236,7 @@ To add links later, `wid_record_event` accepts `kind: "references_added"`, `task
 }
 ```
 
-The stdio transport starts the local server in the background when needed; only that server opens the embedded database. Other clients can use `http://127.0.0.1:4318/mcp/{agent}` with the corresponding agent enabled: `codex`, `claude`, `cursor`, `copilot`, `gemini`, or `opencode`. The service does not listen on the external network.
+The stdio transport starts the local server when needed, using the owned Windows startup task when installed; only the backend opens the embedded database. On a transport failure it recovers once and retries the exact request, preserving its idempotency key. Application errors are not retried. Other clients can use `http://127.0.0.1:4318/mcp/{agent}` with the corresponding agent enabled: `codex`, `claude`, `cursor`, `copilot`, `gemini`, or `opencode`. The service does not listen on the external network.
 
 MCP provides usage instructions, but **the agent must follow them**. The initial version does not intercept every conversation or guarantee recording by every client. The Claude hook is a reminder rather than a transcript collector or time meter. Cloud clients cannot reach this localhost.
 
@@ -233,7 +250,7 @@ To add an older fact to an existing task without changing its current state, use
   "kind": "historical_note",
   "note": "Validation performed during the period, according to the recorded reference. Human duration unknown.",
   "occurredAt": "2026-11-03T10:00:00-03:00",
-  "references": [{"label": "Record source", "url": "https://example.com/evidence"}],
+  "references": [{ "label": "Record source", "url": "https://example.com/evidence" }],
   "idempotencyKey": "history:task-id:2026-11-03:validation"
 }
 ```
@@ -244,14 +261,14 @@ Do not send `effort`, `context`, or `correctsEventId` on this note. It uses the 
 
 WID modifies only its own entry and marked blocks. A `wid` entry from another installation produces a conflict instead of being overwritten.
 
-| Agent | MCP | Instructions |
-| --- | --- | --- |
-| Codex | `$CODEX_HOME/config.toml` or `~/.codex/config.toml` | Marked block in the global `AGENTS.md`. |
-| Claude Code | `~/.claude.json` | Marked block in `~/.claude/CLAUDE.md`. |
-| Cursor | `~/.cursor/mcp.json` | Instructions provided by MCP itself. |
+| Agent          | MCP                                                             | Instructions                                                                                                             |
+| -------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Codex          | `$CODEX_HOME/config.toml` or `~/.codex/config.toml`             | Marked block in the global `AGENTS.md`.                                                                                  |
+| Claude Code    | `~/.claude.json`                                                | Marked block in `~/.claude/CLAUDE.md`.                                                                                   |
+| Cursor         | `~/.cursor/mcp.json`                                            | Instructions provided by MCP itself.                                                                                     |
 | GitHub Copilot | `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` | MCP instructions. Copilot CLI and the VS Code Copilot harness; does not configure the editor profile's older MCP format. |
-| Gemini CLI | `~/.gemini/settings.json` | MCP instructions. |
-| OpenCode 2 | `~/.config/opencode/opencode.json` or an existing `.jsonc` file | MCP instructions; entry in `mcp.servers`. The legacy format is not migrated. |
+| Gemini CLI     | `~/.gemini/settings.json`                                       | MCP instructions.                                                                                                        |
+| OpenCode 2     | `~/.config/opencode/opencode.json` or an existing `.jsonc` file | MCP instructions; entry in `mcp.servers`. The legacy format is not migrated.                                             |
 
 JSON adapters preserve JSONC comments and other server settings. Client configuration is validated using temporary directories, and the MCP protocol is tested locally; execution within each application depends on its installation, permissions, and policies. Detection uses directories/settings, executables, and the VS Code Copilot extension, without scanning conversations. New agents are never enabled automatically.
 
@@ -326,6 +343,7 @@ Publication to the npm registry; authenticated read connectors for GitHub/Azure 
 - [Codex MCP](https://developers.openai.com/codex/mcp) and [AGENTS.md instructions](https://developers.openai.com/codex/guides/agents-md).
 - [Claude Code MCP](https://code.claude.com/docs/en/mcp) and [hooks](https://code.claude.com/docs/en/hooks).
 - [Cursor MCP](https://cursor.com/docs/mcp).
+- [Windows Scheduled Task settings](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset) and [current-user principals](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal).
 
 ## License
 

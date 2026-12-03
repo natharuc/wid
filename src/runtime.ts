@@ -1,15 +1,23 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { WorkService } from './application/work-service.js';
 import { openDatabase, migrate } from './infrastructure/database.js';
 import { SqlWorkStore } from './infrastructure/work-store.js';
-import { SettingsStore, readOptional } from './infrastructure/settings.js';
+import { SettingsStore } from './infrastructure/settings.js';
 import { AgentManager } from './infrastructure/agents.js';
 import { createApp } from './interface/http.js';
+import { instanceId } from './infrastructure/runtime-identity.js';
+import { acquireRuntimeLease } from './infrastructure/runtime-lease.js';
+import { RuntimeLog, diagnosticError } from './infrastructure/runtime-log.js';
+import { readDesiredState } from './infrastructure/runtime-state.js';
+import { superviseRuntime, type SupervisorOptions } from './infrastructure/runtime-supervisor.js';
+import { WindowsAutostart } from './infrastructure/windows-autostart.js';
 
+export { instanceId } from './infrastructure/runtime-identity.js';
+export { readDesiredState, setDesiredState } from './infrastructure/runtime-state.js';
 export const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
 export function composition(directory: string) {
   const settings = new SettingsStore(directory);
@@ -18,70 +26,80 @@ export function composition(directory: string) {
 export async function serviceUrl(directory: string) {
   return `http://127.0.0.1:${(await new SettingsStore(directory).read()).port}`;
 }
-function instanceId(directory: string) {
-  const normalized =
-    process.platform === 'win32' ? resolve(directory).toLowerCase() : resolve(directory);
-  return createHash('sha256').update(normalized).digest('hex').slice(0, 24);
-}
-export async function isHealthy(url: string, directory?: string) {
+
+export async function probeService(
+  url: string,
+  directory: string,
+): Promise<'own' | 'foreign' | 'unavailable'> {
   try {
     const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(700) });
-    const result = (await response.json()) as { service?: string; instanceId?: string };
-    return (
-      response.ok &&
-      result.service === 'wid' &&
-      (!directory || result.instanceId === instanceId(directory))
-    );
+    try {
+      const result = (await response.json()) as { service?: string; instanceId?: string };
+      return response.ok && result.service === 'wid' && result.instanceId === instanceId(directory)
+        ? 'own'
+        : 'foreign';
+    } catch {
+      return 'foreign';
+    }
+  } catch {
+    return 'unavailable';
+  }
+}
+export async function isHealthy(url: string, directory?: string) {
+  if (directory) return (await probeService(url, directory)) === 'own';
+  try {
+    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(700) });
+    return response.ok && ((await response.json()) as { service?: string }).service === 'wid';
   } catch {
     return false;
   }
 }
+
+async function requireRunning(directory: string) {
+  if ((await readDesiredState(directory)) === 'stopped')
+    throw new Error('WID was stopped explicitly. Run wid start to resume it.');
+}
+
 export async function runServer(directory: string) {
-  await mkdir(directory, { recursive: true });
-  const lock = join(directory, 'service.lock');
-  try {
-    await mkdir(lock);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    const owner = Number(await readOptional(join(lock, 'pid')));
-    if (owner) {
-      try {
-        process.kill(owner, 0);
-        throw new Error('WID is already starting or running in this directory.');
-      } catch (check) {
-        if ((check as NodeJS.ErrnoException).code !== 'ESRCH') throw check;
-      }
-    } else
-      throw new Error(
-        'WID startup is in progress. If it was interrupted, remove service.lock only after confirming that WID is not running.',
-      );
-    await rm(lock, { recursive: true });
-    await mkdir(lock);
-  }
-  await writeFile(join(lock, 'pid'), String(process.pid));
+  await requireRunning(directory);
+  const lease = await acquireRuntimeLease(directory, 'service');
+  const log = new RuntimeLog(directory, undefined, 'backend');
   let database: Awaited<ReturnType<typeof openDatabase>> | undefined;
+  await log.write('backend_starting');
   try {
+    await requireRunning(directory);
     const { settings, agents } = composition(directory);
     const config = await settings.read();
     database = await openDatabase(join(directory, 'postgres'), process.env.WID_DATABASE_URL);
     await migrate(database);
+    await requireRunning(directory);
     const work = new WorkService(
       new SqlWorkStore(database),
       undefined,
       async () => (await settings.read()).timezone,
     );
     let closing = false;
-    const close = async () => {
+    const close = async (reason: string) => {
       if (closing) return;
       closing = true;
+      await log.write('backend_stopping', { reason });
       const drained = new Promise<void>((done, reject) =>
         server.close((error) => (error ? reject(error) : done())),
       );
       server.closeIdleConnections();
       await drained;
       await database!.close();
-      await rm(lock, { recursive: true });
+      await log.write('backend_stopped', { reason });
+      await lease.release();
+      process.removeListener('SIGINT', interrupt);
+      process.removeListener('SIGTERM', terminate);
       process.exitCode = 0;
+    };
+    const interrupt = () => {
+      void close('SIGINT');
+    };
+    const terminate = () => {
+      void close('SIGTERM');
     };
     const app = createApp({
       work,
@@ -90,7 +108,7 @@ export async function runServer(directory: string) {
       instanceId: instanceId(directory),
       webPath: fileURLToPath(new URL('../web/', import.meta.url)),
       onShutdown: () => {
-        void close();
+        void close('shutdown_requested');
       },
     });
     const server = app.listen(config.port, '127.0.0.1');
@@ -98,45 +116,140 @@ export async function runServer(directory: string) {
       server.once('listening', done);
       server.once('error', reject);
     });
-    process.once('SIGINT', () => {
-      void close();
-    });
-    process.once('SIGTERM', () => {
-      void close();
-    });
+    process.once('SIGINT', interrupt);
+    process.once('SIGTERM', terminate);
+    await log.write('backend_listening', { port: config.port, instanceId: instanceId(directory) });
     console.log(`WID http://127.0.0.1:${config.port}\nData: ${directory}`);
   } catch (error) {
+    await log.write('backend_start_failed', diagnosticError(error));
     await database?.close();
-    await rm(lock, { recursive: true });
+    await lease.release();
     throw error;
   }
 }
-export async function ensureServer(directory: string) {
+
+export interface EnsureOptions {
+  cliPath?: string;
+  nodePath?: string;
+  nodeArgs?: string[];
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+  autostart?: Pick<WindowsAutostart, 'status' | 'start'> | false;
+}
+export async function ensureServer(directory: string, options: EnsureOptions = {}) {
+  await requireRunning(directory);
   const url = await serviceUrl(directory);
-  if (await isHealthy(url, directory)) return url;
-  if (await isHealthy(url))
+  const health = await probeService(url, directory);
+  if (health === 'own') return url;
+  if (health === 'foreign')
     throw new Error(
-      'Another WID data directory is using this port. Stop that instance or configure a different port in settings.json.',
+      'Another application or WID data directory is using this port. Its process was preserved.',
     );
-  if (cliPath.endsWith('.ts'))
+  const executable = options.cliPath ?? cliPath;
+  if (executable.endsWith('.ts') && !options.nodeArgs?.length)
     throw new Error('Run npm run build before starting in the background.');
-  const child = spawn(process.execPath, [cliPath, 'start', '--data-dir', resolve(directory)], {
-    detached: true,
-    windowsHide: true,
-    stdio: 'ignore',
-    env: process.env,
-  });
+  const log = new RuntimeLog(directory);
+  const autostart =
+    options.autostart === false
+      ? undefined
+      : (options.autostart ??
+        (process.platform === 'win32'
+          ? new WindowsAutostart({
+              directory,
+              nodePath: options.nodePath ?? process.execPath,
+              cliPath: executable,
+              instanceId: instanceId(directory),
+            })
+          : undefined));
   let failure: Error | undefined;
-  child.on('error', (error) => {
-    failure = error;
-  });
-  child.unref();
-  for (let attempt = 0; attempt < 80; attempt++) {
+  if (autostart && (await autostart.status()).installed) {
+    await log.write('scheduled_supervisor_start_requested');
+    await autostart.start();
+  } else {
+    await log.write('background_start_requested');
+    const child = spawn(
+      options.nodePath ?? process.execPath,
+      [...(options.nodeArgs ?? []), executable, 'serve', '--data-dir', resolve(directory)],
+      { detached: true, windowsHide: true, stdio: 'ignore', env: process.env },
+    );
+    child.once('error', (error) => {
+      failure = error;
+      void log.write('background_spawn_failed', diagnosticError(error)).catch(() => {});
+    });
+    child.once('exit', (code, signal) => {
+      void log
+        .write('background_backend_exited', { childPid: child.pid, code, signal })
+        .catch(() => {});
+    });
+    child.unref();
+  }
+  const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+  while (Date.now() < deadline) {
+    await requireRunning(directory);
     if (failure) throw failure;
-    if (await isHealthy(url, directory)) return url;
-    await new Promise((done) => setTimeout(done, 250));
+    const state = await probeService(url, directory);
+    if (state === 'own') return url;
+    if (state === 'foreign')
+      throw new Error('Another application acquired the WID port. Its process was preserved.');
+    await delay(options.pollIntervalMs ?? 250);
+  }
+  await log.write('background_start_timeout');
+  throw new Error(
+    'WID did not start. Check logs/backend.jsonl and logs/client.jsonl in its data directory for startup diagnostics.',
+  );
+}
+
+export async function stopServer(directory: string): Promise<boolean> {
+  const url = await serviceUrl(directory);
+  const state = await probeService(url, directory);
+  if (state === 'foreign')
+    throw new Error('The WID port belongs to another instance; its process was preserved.');
+  if (state === 'unavailable') return false;
+  const response = await fetch(`${url}/api/shutdown`, {
+    method: 'POST',
+    headers: { 'X-WID-Client': 'wid' },
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) throw new Error('WID rejected the graceful shutdown request.');
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const lockExists = await access(join(directory, 'service.lock')).then(
+      () => true,
+      (error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+      },
+    );
+    if (!lockExists && !(await isHealthy(url, directory))) return true;
+    await delay(100);
   }
   throw new Error(
-    'WID did not start. Run wid start in the foreground to diagnose the issue; check the port and data directory.',
+    'WID shutdown has not finished. Preserve its data directory and inspect logs/backend.jsonl.',
   );
+}
+
+export async function supervise(
+  directory: string,
+  options: Partial<Omit<SupervisorOptions, 'probe' | 'stop'>> = {},
+): Promise<void> {
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
+  const url = await serviceUrl(directory);
+  try {
+    await superviseRuntime(directory, {
+      ...options,
+      cliPath: options.cliPath ?? cliPath,
+      signal,
+      probe: () => probeService(url, directory),
+      stop: () => stopServer(directory),
+    });
+  } finally {
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', interrupt);
+  }
 }
