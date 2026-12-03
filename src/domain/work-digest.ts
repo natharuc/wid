@@ -47,6 +47,9 @@ function legacySummary(note: string): string {
   const first = note.trim().split(/\r?\n/).find(Boolean) ?? note;
   return first.length <= 280 ? first : `${first.slice(0, 277).trimEnd()}…`;
 }
+const newestRecordedFirst = (left: DigestFact, right: DigestFact) =>
+  Date.parse(right.recordedAt) - Date.parse(left.recordedAt);
+
 function digestFact(event: WorkEvent, originals: Map<string, WorkEvent>): DigestFact | undefined {
   if (event.work)
     return {
@@ -93,12 +96,11 @@ export function makeWorkDigest(
       facts.delete(key);
       facts.set(key, fact);
     }
-    // A creation intent is secondary once this task has an observed work fact on the day.
-    const values = [...facts.values()];
-    const hasWork = values.some((fact) => fact.outcome !== 'planned');
-    const visible = values
-      .filter((fact) => !hasWork || fact.outcome !== 'planned')
-      .reverse()
+    // Hide an initial intention after progress, while retaining a newer request on the same task.
+    const ordered = [...facts.values()].reverse().sort(newestRecordedFirst);
+    const latestWork = ordered.findIndex((fact) => fact.outcome !== 'planned');
+    const visible = ordered
+      .filter((fact, index) => fact.outcome !== 'planned' || latestWork < 0 || index < latestWork)
       .slice(0, 3);
     if (visible.length)
       items.push({
@@ -112,7 +114,11 @@ export function makeWorkDigest(
   }
   return {
     day,
-    items,
+    items: items.sort(
+      (left, right) =>
+        newestRecordedFirst(left.facts[0], right.facts[0]) ||
+        left.taskId.localeCompare(right.taskId),
+    ),
     administrativeEvents: relevant.filter((event) => !digestFact(event, originals)).length,
   };
 }

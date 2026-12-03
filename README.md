@@ -30,7 +30,7 @@ wid agent cursor
 
 Open a **new agent session** to load MCP and its instructions. `npm install` does not modify global configuration; `wid setup` only detects clients. Activation is explicit and reversible.
 
-The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.4 is distributed through GitHub; it is not published to the npm registry.
+The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.5 is distributed through GitHub; it is not published to the npm registry.
 
 ### Automatic startup and recovery on Windows
 
@@ -60,7 +60,7 @@ wid --version
 wid autostart install
 ```
 
-Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.4, use `https://github.com/natharuc/wid/releases/download/v0.6.4/wid.tgz`.
+Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.5, use `https://github.com/natharuc/wid/releases/download/v0.6.5/wid.tgz`.
 
 You can also install from source, with an automatic local build:
 
@@ -70,7 +70,7 @@ npm install -g github:natharuc/wid
 
 ## MVP
 
-- A quick summary of outcomes, progress, and blockers, with attribution and expandable evidence. Plans and neutral legacy notes appear separately.
+- A quick summary of recent tasks, with outcomes, attribution and expandable evidence. New intentions appear alongside progress and results, ordered by their latest recorded fact.
 - Agents record the work; the tracking dashboard has no task creation or update forms.
 - Structured evidence and observed episodes, without turning messages or conversation windows into human minutes.
 - Tasks with optional company, project, and references to chats, issues, tasks, and PRs.
@@ -88,7 +88,7 @@ npm install -g github:natharuc/wid
 
 ## Work summaries and evidence
 
-The dashboard opens with the daily summary. Each task shows up to three recent facts, with outcome, attribution, and sources. The first five tasks appear immediately; the rest can be expanded. Full history, agent execution, and waiting time are secondary. Task details begin with the latest factual summary.
+The dashboard opens with the daily summary. Tasks with the most recently recorded facts appear first, including new intentions. Each task shows up to three recent facts, with outcome, attribution, and sources. The first five tasks appear immediately; the rest can be expanded. Administrative updates do not move a task ahead of newer work, and historical facts stay on their original day. Full history, agent execution, and waiting time are secondary. Task details begin with the latest factual summary.
 
 Selecting a day in the monthly calendar opens an extra-large dialog with the same daily details: human work time, work summary, evidence and expandable history. Closing it with the close button, Escape or the backdrop preserves the selected month and calendar page. Empty days keep work time unknown; failed requests can be retried within the dialog.
 

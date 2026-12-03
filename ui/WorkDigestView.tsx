@@ -10,7 +10,7 @@ export function WorkDigestView({
   digest,
   events,
   timezone,
-  title = 'What you did',
+  title = 'Recent tasks',
   showTaskLinks = true,
 }: {
   digest: WorkDigest;
@@ -19,22 +19,6 @@ export function WorkDigestView({
   title?: string;
   showTaskLinks?: boolean;
 }) {
-  const completed = digest.items
-    .map((item) => ({
-      ...item,
-      facts: item.facts.filter((fact) => fact.outcome !== 'planned' && fact.outcome !== 'recorded'),
-    }))
-    .filter((item) => item.facts.length);
-  const planned = digest.items
-    .map((item) => ({ ...item, facts: item.facts.filter((fact) => fact.outcome === 'planned') }))
-    .filter((item) => item.facts.length);
-  const recorded = digest.items
-    .filter(
-      (item) =>
-        !item.facts.some((fact) => fact.outcome !== 'planned' && fact.outcome !== 'recorded'),
-    )
-    .map((item) => ({ ...item, facts: item.facts.filter((fact) => fact.outcome === 'recorded') }))
-    .filter((item) => item.facts.length);
   const draw = (items: WorkDigestItem[]) => {
     const cards = (subset: WorkDigestItem[]) =>
       subset.map((item) => (
@@ -64,27 +48,15 @@ export function WorkDigestView({
     <section className="space-y-4" aria-label={title}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">{title}</h2>
-        <span className="badge badge-ghost badge-sm">{completed.length}</span>
+        <span className="badge badge-ghost badge-sm">{digest.items.length}</span>
       </div>
-      {completed.length ? (
-        draw(completed)
+      {digest.items.length ? (
+        draw(digest.items)
       ) : (
         <div className="card bg-base-100 border border-base-300">
           <p className="card-body p-5 text-sm text-base-content/60">
-            No results or progress recorded for this day.
+            No tasks recorded for this day.
           </p>
-        </div>
-      )}
-      {planned.length > 0 && (
-        <div className="space-y-3 pt-2">
-          <h3 className="font-medium text-sm text-base-content/60">Planned</h3>
-          {draw(planned)}
-        </div>
-      )}
-      {recorded.length > 0 && (
-        <div className="space-y-3 pt-2">
-          <h3 className="font-medium text-sm text-base-content/60">Earlier records</h3>
-          {draw(recorded)}
         </div>
       )}
       {digest.administrativeEvents > 0 && (
