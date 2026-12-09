@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
 import { NetworkCollection } from './NetworkCollection';
 import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
+import type { NetworkStatus } from './network-api';
 import type { useNetworkSession } from './useNetworkSession';
 
-type NetworkSession = ReturnType<typeof useNetworkSession>;
+type NetworkSession = ReturnType<typeof useNetworkSession> & { status: NetworkStatus };
 
 export function NetworkSettingsDialog({
   session,

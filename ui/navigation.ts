@@ -1,3 +1,5 @@
+import { isNetworkPagePath } from './network-routes';
+
 export const pagePaths = {
   day: '/',
   tasks: '/tasks',
@@ -9,7 +11,7 @@ export const pagePaths = {
 export type Page = keyof typeof pagePaths | 'task';
 export function pageFromPath(path: string): Page {
   if (/^\/task\/[^/]+\/?$/.test(path)) return 'task';
-  if (/^\/network\/(?:agent\/)?[^/]+\/?$/.test(path)) return 'network';
+  if (isNetworkPagePath(path)) return 'network';
   return (Object.entries(pagePaths).find(
     ([, value]) => value === path.replace(/\/$/, '') || (value === '/' && path === '/'),
   )?.[0] ?? 'day') as Page;

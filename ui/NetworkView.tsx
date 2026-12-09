@@ -6,6 +6,7 @@ import { AiUsageView } from './AiUsageView';
 import { DataProtectionView } from './DataProtectionView';
 import { NetworkCallAgentView } from './NetworkCallAgentView';
 import { NetworkCollectionStatus } from './NetworkCollection';
+import { NetworkLink, NetworkNavigationProvider } from './NetworkLink';
 import { NetworkOverview } from './NetworkOverview';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import {
@@ -21,7 +22,6 @@ import { NetworkSnapshots } from './NetworkSnapshots';
 import { NetworkSummary } from './NetworkSummary';
 import { NetworkTrafficView } from './NetworkTrafficView';
 import { Shell } from './Shell';
-import { networkStatus, type NetworkStatus } from './network-api';
 import { useNetworkSession } from './useNetworkSession';
 
 const views = [
@@ -40,6 +40,7 @@ function currentRoute(): NetworkRoute {
 
 export function NetworkPage() {
   const [timezone, setTimezone] = useState('America/Sao_Paulo');
+  const [route, setRoute] = useState(currentRoute);
   useEffect(() => {
     let mounted = true;
     void api<Settings>('settings')
@@ -51,60 +52,24 @@ export function NetworkPage() {
       mounted = false;
     };
   }, []);
-  return (
-    <Shell page="network" timezone={timezone}>
-      <NetworkView timezone={timezone} />
-    </Shell>
-  );
-}
-
-function NetworkView({ timezone }: { timezone: string }) {
-  const [status, setStatus] = useState<NetworkStatus>();
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    void networkStatus(signal)
-      .then((network) => {
-        if (!signal.aborted) setStatus(network);
-      })
-      .catch(() => {
-        if (!signal.aborted) setError(true);
-      });
-    return () => controller.abort();
-  }, [attempt]);
-  if (status) return <NetworkWorkspace initialStatus={status} timezone={timezone} />;
-  if (!error) return <p role="status">Connecting to Network…</p>;
-  return (
-    <div className="alert alert-warning alert-soft">
-      <p role="alert">Could not connect to the local Network service.</p>
-      <button
-        className="btn btn-outline btn-sm"
-        type="button"
-        onClick={() => {
-          setError(false);
-          setAttempt((previous) => previous + 1);
-        }}
-      >
-        Retry connection
-      </button>
-    </div>
-  );
-}
-
-function NetworkWorkspace({
-  initialStatus,
-  timezone,
-}: {
-  initialStatus: NetworkStatus;
-  timezone: string;
-}) {
-  const [route, setRoute] = useState(currentRoute);
-  useEffect(() => {
-    const legacy = legacyNetworkHref(window.location);
-    if (legacy) window.history.replaceState(window.history.state, '', legacy);
+    function restoreRoute() {
+      const legacy = legacyNetworkHref(window.location);
+      if (legacy) window.history.replaceState(window.history.state, '', legacy);
+      setRoute(currentRoute());
+    }
+    restoreRoute();
+    window.addEventListener('popstate', restoreRoute);
+    return () => window.removeEventListener('popstate', restoreRoute);
   }, []);
+
+  function navigate(href: string) {
+    if (href === `${window.location.pathname}${window.location.search}${window.location.hash}`)
+      return;
+    window.history.pushState(null, '', href);
+    setRoute(currentRoute());
+    window.scrollTo(0, 0);
+  }
 
   function changeDays(days: ReportDays) {
     const href =
@@ -115,6 +80,24 @@ function NetworkWorkspace({
     setRoute({ ...route, days });
   }
 
+  return (
+    <NetworkNavigationProvider navigate={navigate}>
+      <Shell page="network" timezone={timezone}>
+        <NetworkWorkspace route={route} timezone={timezone} onDaysChange={changeDays} />
+      </Shell>
+    </NetworkNavigationProvider>
+  );
+}
+
+function NetworkWorkspace({
+  route,
+  timezone,
+  onDaysChange,
+}: {
+  route: NetworkRoute;
+  timezone: string;
+  onDaysChange: (days: ReportDays) => void;
+}) {
   const { page, days } = route;
   const protectionPage =
     page === 'protection' || page === 'alerts' || page === 'policy' || page === 'check'
@@ -126,53 +109,43 @@ function NetworkWorkspace({
       <div className="flex flex-wrap items-center gap-3">
         <nav className="tabs tabs-box" aria-label="Network workspace">
           {views.map(({ page: tab, title }) => (
-            <a
+            <NetworkLink
               key={tab}
               className={`tab ${tab === selectedTab ? 'tab-active' : ''}`}
               href={networkPageHref(tab, days)}
               aria-current={tab === page ? 'page' : undefined}
             >
               {title}
-            </a>
+            </NetworkLink>
           ))}
         </nav>
       </div>
       {page === 'overview' && (
-        <NetworkDashboard
-          initialStatus={initialStatus}
-          timezone={timezone}
-          days={days}
-          onDaysChange={changeDays}
-        />
+        <NetworkDashboard timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
       {route.page === 'agent' && (
         <NetworkCallAgentView
           agentId={route.agentId}
           days={days}
-          onDaysChange={changeDays}
+          onDaysChange={onDaysChange}
           timezone={timezone}
         />
       )}
       {page === 'usage' && (
-        <AiUsageView timezone={timezone} days={days} onDaysChange={changeDays} />
+        <AiUsageView timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
       {page === 'traffic' && (
-        <NetworkTrafficView timezone={timezone} days={days} onDaysChange={changeDays} />
+        <NetworkTrafficView timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
       {page === 'connections' && (
-        <NetworkConnections
-          initialStatus={initialStatus}
-          timezone={timezone}
-          days={days}
-          onDaysChange={changeDays}
-        />
+        <NetworkConnections timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
       {protectionPage && (
         <DataProtectionView
           page={protectionPage}
           timezone={timezone}
           days={days}
-          onDaysChange={changeDays}
+          onDaysChange={onDaysChange}
         />
       )}
     </div>
@@ -180,30 +153,28 @@ function NetworkWorkspace({
 }
 
 function NetworkDashboard({
-  initialStatus,
   timezone,
   days,
   onDaysChange,
 }: {
-  initialStatus: NetworkStatus;
   timezone: string;
   days: ReportDays;
   onDaysChange: (days: ReportDays) => void;
 }) {
-  const session = useNetworkSession(initialStatus, false);
+  const session = useNetworkSession(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const revision = session.status.lastObservationAt ?? '';
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm">
           <span>Collection</span>
-          <NetworkCollectionStatus status={session.status} />
+          {session.status && <NetworkCollectionStatus status={session.status} />}
         </div>
         <button
           type="button"
           className="btn btn-outline btn-sm"
           aria-haspopup="dialog"
+          disabled={!session.status}
           onClick={() => setSettingsOpen(true)}
         >
           <Settings2 size={16} aria-hidden="true" />
@@ -216,19 +187,26 @@ function NetworkDashboard({
         </p>
       )}
       {session.refreshError && (
-        <p className="alert alert-warning alert-soft text-sm" role="status">
-          {session.refreshError}
-        </p>
+        <div className="alert alert-warning alert-soft text-sm">
+          <p role="status">{session.refreshError}</p>
+          <button
+            type="button"
+            onClick={() => void session.refresh()}
+            className="btn btn-outline btn-sm"
+          >
+            Retry collection status
+          </button>
+        </div>
       )}
       <NetworkOverview
         days={days}
         onDaysChange={onDaysChange}
         timezone={timezone}
-        revision={revision}
+        revision={String(session.collectionRevision)}
       />
-      {settingsOpen && (
+      {settingsOpen && session.status && (
         <NetworkSettingsDialog
-          session={session}
+          session={{ ...session, status: session.status }}
           timezone={timezone}
           onClose={() => setSettingsOpen(false)}
         />
@@ -238,17 +216,15 @@ function NetworkDashboard({
 }
 
 function NetworkConnections({
-  initialStatus,
   timezone,
   days,
   onDaysChange,
 }: {
-  initialStatus: NetworkStatus;
   timezone: string;
   days: ReportDays;
   onDaysChange: (days: ReportDays) => void;
 }) {
-  const session = useNetworkSession(initialStatus);
+  const session = useNetworkSession();
   const { firstDay, lastDay } = reportWindow(days, timezone);
   const snapshots = session.snapshots.filter(({ observedAt }) => {
     const day = localDay(observedAt, timezone);
@@ -262,11 +238,7 @@ function NetworkConnections({
         </h2>
         <NetworkReportWindow value={days} onChange={onDaysChange} />
       </div>
-      <NetworkSummary
-        days={days}
-        applications={session.status.applications}
-        revision={session.snapshots[0]?.id ?? ''}
-      />
+      <NetworkSummary days={days} applications={session.status?.applications ?? []} />
       {session.refreshError && (
         <p role="status" className="alert alert-warning alert-soft">
           {session.refreshError}

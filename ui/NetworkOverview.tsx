@@ -3,6 +3,7 @@ import { NetworkCallCards } from './NetworkCallCards';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkPageHref } from './network-routes';
+import { NetworkLink } from './NetworkLink';
 import { useNetworkReport } from './useNetworkReport';
 
 interface NetworkOverviewMetrics {
@@ -54,10 +55,10 @@ export function NetworkOverview({
           <h2 id="network-overview-heading" className="text-lg font-semibold">
             Network overview
           </h2>
-          <a className="btn btn-outline btn-sm" href={networkPageHref('traffic', days)}>
+          <NetworkLink className="btn btn-outline btn-sm" href={networkPageHref('traffic', days)}>
             View machine traffic
             <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
+          </NetworkLink>
         </div>
         {report.loading && <p role="status">Loading network overview…</p>}
         {report.failed && (
@@ -154,10 +155,10 @@ function OverviewMetric({
     <div className="stat min-w-0 rounded-box bg-base-100 border border-base-300 p-4">
       <dt className="stat-title text-base-content/70 whitespace-normal text-sm">
         {href ? (
-          <a href={href} className="link link-hover inline-flex items-center gap-1">
+          <NetworkLink href={href} className="link link-hover inline-flex items-center gap-1">
             {label}
             <ArrowUpRight size={14} aria-hidden="true" />
-          </a>
+          </NetworkLink>
         ) : (
           label
         )}

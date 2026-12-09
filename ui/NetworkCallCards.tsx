@@ -1,6 +1,7 @@
 import { ArrowUpRight, TriangleAlert } from 'lucide-react';
 import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
 import { networkAgentHref } from './network-routes';
+import { NetworkLink } from './NetworkLink';
 import type { ReportDays } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 
@@ -50,7 +51,7 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
         >
           {report.data.agents.map((agent) => (
             <li key={agent.id}>
-              <a
+              <NetworkLink
                 href={networkAgentHref(agent.id, days)}
                 className="card h-full rounded-box border border-base-300 bg-base-100 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
               >
@@ -82,7 +83,7 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
                     )}
                   </div>
                 </div>
-              </a>
+              </NetworkLink>
             </li>
           ))}
         </ul>

@@ -40,16 +40,14 @@ interface NetworkSummaryData {
 export function NetworkSummary({
   days,
   applications,
-  revision,
 }: {
   days: ReportDays;
   applications: string[];
-  revision: string;
 }) {
   const [application, setApplication] = useState('');
   const query = new URLSearchParams({ days: String(days) });
   if (application) query.set('application', application);
-  const report = useNetworkReport<NetworkSummaryData>(`summary?${query}`, revision);
+  const report = useNetworkReport<NetworkSummaryData>(`summary?${query}`);
   const knownApplications = new Set([
     ...applications,
     ...(report.data?.applications.map((item) => item.application) ?? []),

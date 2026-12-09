@@ -10,13 +10,14 @@ import {
   type NetworkStatus,
 } from './network-api';
 
-export function useNetworkSession(initialStatus: NetworkStatus, includeSnapshots = true) {
-  const [status, setStatus] = useState(initialStatus);
+export function useNetworkSession(includeSnapshots = true) {
+  const [status, setStatus] = useState<NetworkStatus>();
   const [snapshots, setSnapshots] = useState<NetworkSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [refreshError, setRefreshError] = useState('');
+  const [collectionRevision, setCollectionRevision] = useState(0);
   const currentRead = useRef<AbortController | null>(null);
   const currentAction = useRef<AbortController | null>(null);
 
@@ -76,6 +77,7 @@ export function useNetworkSession(initialStatus: NetworkStatus, includeSnapshots
       else {
         await updateNetworkCollection(action, signal);
         if (action.action === 'purge') setSnapshots([]);
+        if (!signal.aborted) setCollectionRevision((revision) => revision + 1);
       }
       return !signal.aborted;
     } catch (error) {
@@ -94,5 +96,15 @@ export function useNetworkSession(initialStatus: NetworkStatus, includeSnapshots
     }
   }
 
-  return { status, snapshots, loading, busy, notice, refreshError, refresh, run };
+  return {
+    status,
+    snapshots,
+    loading,
+    busy,
+    notice,
+    refreshError,
+    collectionRevision,
+    refresh,
+    run,
+  };
 }

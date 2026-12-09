@@ -7,6 +7,7 @@ import { CallTotal, formatCallCount } from './NetworkCallCards';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { networkPageHref } from './network-routes';
+import { NetworkLink } from './NetworkLink';
 import { useNetworkReport } from './useNetworkReport';
 
 export function NetworkCallAgentView({
@@ -29,10 +30,10 @@ export function NetworkCallAgentView({
   }, [agentId]);
   return (
     <section className="space-y-4" aria-labelledby="network-call-agent-heading">
-      <a href={networkPageHref('overview', days)} className="btn btn-ghost btn-sm -ml-2">
+      <NetworkLink href={networkPageHref('overview', days)} className="btn btn-ghost btn-sm -ml-2">
         <ArrowLeft size={16} aria-hidden="true" />
         All AI agents
-      </a>
+      </NetworkLink>
       <div className="card rounded-box border border-base-300 bg-base-100">
         <div className="card-body gap-3 p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">

@@ -132,6 +132,30 @@ test(
         'other-owned-by-test.txt',
         'settings.json',
       ]);
+      const now = Date.now();
+      const snapshots = Array.from({ length: 10 }, (_, index) => {
+        const timestamp = new Date(now - index * 1_000).toISOString();
+        return {
+          version: 1,
+          source: 'windows-socket-snapshot',
+          id: randomUUID(),
+          recordedAt: timestamp,
+          observedAt: timestamp,
+          rows: [],
+          truncated: false,
+          attributionSkipped: 0,
+        } as const;
+      });
+      for (const snapshot of [...snapshots].reverse()) {
+        const filename = `snapshot-${Date.parse(snapshot.recordedAt)}-${snapshot.id}.json`;
+        await writeFile(join(directory, 'network', filename), JSON.stringify(snapshot));
+      }
+      assert.deepEqual(await files.list(1, 9), snapshots.slice(0, 9));
+      const oldest = snapshots[9];
+      const oldestFilename = `snapshot-${Date.parse(oldest.recordedAt)}-${oldest.id}.json`;
+      await writeFile(join(directory, 'network', oldestFilename), '{');
+      assert.deepEqual(await files.list(1, 9), snapshots.slice(0, 9));
+      await assert.rejects(files.list(1, 10), SyntaxError);
       const inherited = join(directory, 'unprotected');
       await mkdir(join(inherited, 'network'), { recursive: true });
       await assert.rejects(new NetworkFiles(inherited).provisionAccessKey(), /owner-only storage/);

@@ -1,4 +1,5 @@
 import { networkPageHref } from './network-routes';
+import { NetworkLink } from './NetworkLink';
 
 export function NetworkEvidenceCoverage({
   showTextCheckLink = true,
@@ -29,12 +30,12 @@ export function NetworkEvidenceCoverage({
                 Check selected text locally for credentials and personal data.
               </p>
               {showTextCheckLink && (
-                <a
+                <NetworkLink
                   href={networkPageHref('check')}
                   className="link link-hover link-primary inline-block"
                 >
                   Open local text check
-                </a>
+                </NetworkLink>
               )}
             </dd>
           </div>

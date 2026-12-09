@@ -15,6 +15,12 @@ export type NetworkScreen = keyof typeof networkPages;
 export type NetworkRoute =
   { page: NetworkScreen; days: ReportDays } | { page: 'agent'; agentId: string; days: ReportDays };
 
+const agentPagePattern = /^\/network\/(?:agent\/)?([^/]+)\/?$/;
+
+export function isNetworkPagePath(pathname: string): boolean {
+  return /^\/network\/?$/.test(pathname) || agentPagePattern.test(pathname);
+}
+
 function reportDays(value: string | null): ReportDays {
   if (value === '7') return 7;
   if (value === '30') return 30;
@@ -45,7 +51,7 @@ export function readNetworkRoute(pathname: string, search: string): NetworkRoute
     (screen) => networkPages[screen] === path,
   );
   if (page) return { page, days };
-  const resource = /^\/network\/(?:agent\/)?([^/]+)$/.exec(path)?.[1];
+  const resource = agentPagePattern.exec(path)?.[1];
   if (resource) {
     try {
       return { page: 'agent', agentId: decodeURIComponent(resource), days };

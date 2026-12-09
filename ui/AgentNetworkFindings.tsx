@@ -5,6 +5,7 @@ import { NetworkReportTable } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkFindingCopy } from './network-finding-copy';
 import { networkPageHref } from './network-routes';
+import { NetworkLink } from './NetworkLink';
 
 type FindingRule = NetworkFinding['ruleId'];
 
@@ -34,9 +35,9 @@ export function AgentNetworkFindings({
             Open network alerts
           </h3>
           {openFindings.length > 0 && (
-            <a href={networkPageHref('alerts')} className="link link-hover text-sm">
+            <NetworkLink href={networkPageHref('alerts')} className="link link-hover text-sm">
               Review in Data Protection
-            </a>
+            </NetworkLink>
           )}
         </div>
         {openFindings.length === 0 ? (
@@ -89,9 +90,9 @@ function FindingGroup({
         {hasPolicyAction && (
           <>
             {' '}
-            <a href={networkPageHref('policy')} className="link link-hover">
+            <NetworkLink href={networkPageHref('policy')} className="link link-hover">
               Open network policy
-            </a>
+            </NetworkLink>
           </>
         )}
       </p>

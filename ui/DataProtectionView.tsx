@@ -5,6 +5,7 @@ import { LocalProtectionCheck } from './LocalProtectionCheck';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { networkFindingCopy } from './network-finding-copy';
 import { networkPageHref } from './network-routes';
+import { NetworkLink } from './NetworkLink';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { ProtectionRules } from './ProtectionRules';
@@ -55,10 +56,13 @@ export function DataProtectionView({
 
   return (
     <div className="space-y-4">
-      <a href={networkPageHref('protection', days)} className="btn btn-ghost btn-sm -ml-2">
+      <NetworkLink
+        href={networkPageHref('protection', days)}
+        className="btn btn-ghost btn-sm -ml-2"
+      >
         <ArrowLeft size={16} aria-hidden="true" />
         Data protection
-      </a>
+      </NetworkLink>
       {page === 'alerts' && (
         <ProtectionFindings timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
@@ -77,7 +81,7 @@ function ProtectionNavigation({ days }: { days: ReportDays }) {
       <ul className="grid gap-3 md:grid-cols-3" aria-label="Data protection tools">
         {protectionDestinations.map(({ page, label, description }) => (
           <li key={page}>
-            <a
+            <NetworkLink
               href={networkPageHref(page, days)}
               className="card h-full border border-base-300 bg-base-100 hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
@@ -88,7 +92,7 @@ function ProtectionNavigation({ days }: { days: ReportDays }) {
                 </h3>
                 <p className="text-sm text-base-content/70">{description}</p>
               </div>
-            </a>
+            </NetworkLink>
           </li>
         ))}
       </ul>

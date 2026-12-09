@@ -5,6 +5,7 @@ import { Brand } from './Brand';
 import { pagePaths, type Page } from './navigation';
 import type { ContextSummary } from '../src/domain/context';
 import { ContextFilter } from './ContextControls';
+import { NetworkLink } from './NetworkLink';
 import { useWorkContext } from './WorkContext';
 import {
   Activity,
@@ -110,25 +111,31 @@ export function Shell({
           </div>
           <nav aria-label="Main navigation" className="px-3">
             <ul className="menu w-full gap-1">
-              {navigation.map((item) => (
-                <li key={item.id}>
-                  <a
-                    href={
-                      item.id === 'network' ? pagePaths.network : scope.href(pagePaths[item.id])
-                    }
-                    className={(page === 'task' ? 'tasks' : page) === item.id ? 'menu-active' : ''}
-                    aria-current={
-                      (page === 'task' ? 'tasks' : page) === item.id ? 'page' : undefined
-                    }
-                  >
-                    <item.icon size={18} />
-                    {item.title}
-                    {item.id === 'tasks' && taskCount !== undefined && (
-                      <span className="badge badge-sm badge-ghost ml-auto">{taskCount}</span>
-                    )}
-                  </a>
-                </li>
-              ))}
+              {navigation.map((item) => {
+                const Link = item.id === 'network' ? NetworkLink : 'a';
+                return (
+                  <li key={item.id}>
+                    <Link
+                      href={
+                        item.id === 'network' ? pagePaths.network : scope.href(pagePaths[item.id])
+                      }
+                      onClick={() => setMenuOpen(false)}
+                      className={
+                        (page === 'task' ? 'tasks' : page) === item.id ? 'menu-active' : ''
+                      }
+                      aria-current={
+                        (page === 'task' ? 'tasks' : page) === item.id ? 'page' : undefined
+                      }
+                    >
+                      <item.icon size={18} />
+                      {item.title}
+                      {item.id === 'tasks' && taskCount !== undefined && (
+                        <span className="badge badge-sm badge-ghost ml-auto">{taskCount}</span>
+                      )}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </nav>
           <div className="mt-auto p-5 space-y-3 text-xs text-base-content/60">

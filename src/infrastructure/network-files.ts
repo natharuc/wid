@@ -18,6 +18,7 @@ const interruptedWrite =
   /^(?:settings\.json|snapshot-\d{13}-[a-f0-9-]{36}\.json)\.[a-f0-9-]{36}\.tmp$/;
 const millisecondsPerDay = 86_400_000;
 const maximumSnapshotBytes = 128 * 1024;
+const snapshotReadBatchSize = 8;
 
 export class NetworkFiles implements NetworkSnapshotStore {
   private readonly directory: PrivateNetworkDirectory;
@@ -85,11 +86,16 @@ export class NetworkFiles implements NetworkSnapshotStore {
   }
 
   async list(retentionDays: number, limit: number) {
-    const retained = await this.prune(retentionDays);
+    const selected = (await this.prune(retentionDays)).slice(0, limit);
     const snapshots: NetworkSnapshot[] = [];
-    for (const name of retained.slice(0, limit)) {
-      const content = await optionalRegularFile(this.path(name), maximumSnapshotBytes);
-      if (content !== undefined) snapshots.push(networkSnapshotSchema.parse(JSON.parse(content)));
+    for (let offset = 0; offset < selected.length; offset += snapshotReadBatchSize) {
+      const batch = selected.slice(offset, offset + snapshotReadBatchSize);
+      const contents = await Promise.all(
+        batch.map((name) => optionalRegularFile(this.path(name), maximumSnapshotBytes)),
+      );
+      for (const content of contents) {
+        if (content !== undefined) snapshots.push(networkSnapshotSchema.parse(JSON.parse(content)));
+      }
     }
     return snapshots;
   }
