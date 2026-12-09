@@ -1,8 +1,11 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ensureServer } from '../runtime.js';
+import { NetworkFiles } from '../infrastructure/network-files.js';
+import type { AgentId } from '../infrastructure/settings.js';
 import { makeMcp } from './mcp.js';
+import type { NetworkMcpGateway } from './network-mcp.js';
 import type { Source } from '../domain/work.js';
-export async function runStdio(directory: string, agent: string) {
+export async function runStdio(directory: string, agent: AgentId) {
   let url = await ensureServer(directory);
   let generation = 0;
   let recovery: Promise<void> | undefined;
@@ -20,14 +23,19 @@ export async function runStdio(directory: string, agent: string) {
     await recovery;
   }
 
-  async function request(path: string, body?: unknown) {
+  async function request(path: string, body?: unknown, authorization?: string, timeoutMs = 15_000) {
     const serialized = body === undefined ? undefined : JSON.stringify(body);
     const send = async () => {
-      const response = await fetch(`${url}/api/agent/${agent}/${path}`, {
+      const response = await fetch(`${url}${path}`, {
         method: serialized === undefined ? 'GET' : 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-WID-Client': 'wid' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-WID-Client': 'wid',
+          ...(authorization ? { Authorization: authorization } : {}),
+        },
+        redirect: 'error',
         body: serialized,
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
         const result = (await response.json().catch(() => ({}))) as { error?: string };
@@ -45,19 +53,41 @@ export async function runStdio(directory: string, agent: string) {
       return send();
     }
   }
+  async function networkGateway(): Promise<NetworkMcpGateway | undefined> {
+    try {
+      const key = await new NetworkFiles(directory).getAccessKey();
+      if (!key) return undefined;
+      const authorization = `Bearer ${key}`;
+      const path = `/api/network/agent/${agent}`;
+      const access = await request(`${path}/access`, undefined, authorization, 2000);
+      if (access?.granted !== true) return undefined;
+      return {
+        report: (kind, days) => request(`${path}/${kind}?days=${days}`, undefined, authorization),
+      };
+    } catch {
+      // An optional network service or key cannot disable the work journal.
+      return undefined;
+    }
+  }
+  const workPath = `/api/agent/${agent}`;
   const server = makeMcp(
     {
-      create: (input: unknown, source: Source) => request('tasks', { input, source }),
-      record: (input: unknown, source: Source) => request('events', { input, source }),
+      create: (input: unknown, source: Source) => request(`${workPath}/tasks`, { input, source }),
+      record: (input: unknown, source: Source) => request(`${workPath}/events`, { input, source }),
       snapshot: (context) =>
-        request(`snapshot${context ? `?context=${encodeURIComponent(context)}` : ''}`),
+        request(`${workPath}/snapshot${context ? `?context=${encodeURIComponent(context)}` : ''}`),
       day: (day, context) =>
-        request(`day/${day}${context ? `?context=${encodeURIComponent(context)}` : ''}`),
+        request(
+          `${workPath}/day/${day}${context ? `?context=${encodeURIComponent(context)}` : ''}`,
+        ),
       month: (month, context) =>
-        request(`month/${month}${context ? `?context=${encodeURIComponent(context)}` : ''}`),
-      contexts: () => request('contexts'),
+        request(
+          `${workPath}/month/${month}${context ? `?context=${encodeURIComponent(context)}` : ''}`,
+        ),
+      contexts: () => request(`${workPath}/contexts`),
     },
     agent,
+    await networkGateway(),
   );
   await server.connect(new StdioServerTransport());
 }

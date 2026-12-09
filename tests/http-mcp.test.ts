@@ -17,10 +17,11 @@ import { createApp } from '../src/interface/http.js';
 test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost protection', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wid-http-test-'));
   const db = await openDatabase(join(directory, 'pg'));
-  await writeFile(join(directory, 'index.html'), '<!doctype html><title>WID test shell</title>');
-  await mkdir(join(directory, 'agents'));
+  const webPath = join(directory, '.installed', 'web');
+  await mkdir(join(webPath, 'agents'), { recursive: true });
+  await writeFile(join(webPath, 'index.html'), '<!doctype html><title>WID test shell</title>');
   await writeFile(
-    join(directory, 'agents', 'copilot.svg'),
+    join(webPath, 'agents', 'copilot.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg"/>',
   );
   await migrate(db);
@@ -30,7 +31,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     work: new WorkService(new SqlWorkStore(db), () => '2026-11-25T15:00:00Z'),
     settings,
     agents: new AgentManager(settings, '/wid/cli.js', directory),
-    webPath: directory,
+    webPath,
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((done) => server.once('listening', done));
@@ -212,6 +213,9 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     assert.equal(page.status, 200);
     assert.match(await page.text(), /WID test shell/);
     assert.equal((await fetch(`${url}/tasks`)).status, 200);
+    const networkPage = await fetch(`${url}/network`);
+    assert.equal(networkPage.status, 200);
+    assert.match(await networkPage.text(), /WID test shell/);
     const agentsPage = await fetch(`${url}/agents?context=MAG`, { redirect: 'manual' });
     assert.equal(agentsPage.status, 200);
     assert.equal((await fetch(`${url}/agents/copilot.svg`)).status, 200);

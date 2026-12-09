@@ -1,6 +1,6 @@
 {
   "name": "@natharuc/wid",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "description": "What I did? Local work journal and MCP server for coding agents.",
   "type": "module",
   "bin": {
@@ -10,6 +10,8 @@
     "bin",
     "dist",
     "brand/01-logo/svg",
+    "docs/network-snapshots.md",
+    "native/windows-etw/README.md",
     "README.md",
     "LICENSE"
   ],

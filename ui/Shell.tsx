@@ -7,6 +7,7 @@ import type { ContextSummary } from '../src/domain/context';
 import { ContextFilter } from './ContextControls';
 import { useWorkContext } from './WorkContext';
 import {
+  Activity,
   ArrowUpRight,
   Bot,
   CalendarDays,
@@ -21,6 +22,7 @@ const navigation = [
   { id: 'day', title: 'Daily summary', icon: LayoutList },
   { id: 'tasks', title: 'Tasks', icon: CheckSquare2 },
   { id: 'month', title: 'Monthly report', icon: CalendarDays },
+  { id: 'network', title: 'Network', icon: Activity },
   { id: 'agents', title: 'Agents', icon: Bot },
   { id: 'settings', title: 'Settings', icon: Settings2 },
 ] as const;
@@ -28,13 +30,13 @@ export function Shell({
   page,
   taskCount,
   timezone,
-  contexts,
+  contexts = [],
   children,
 }: {
   page: Page;
-  taskCount: number;
+  taskCount?: number;
   timezone: string;
-  contexts: ContextSummary[];
+  contexts?: ContextSummary[];
   children: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -64,13 +66,15 @@ export function Shell({
           <a href={scope.href('/')} aria-label="WID home" className="lg:hidden">
             <Brand dark={dark} compact />
           </a>
-          <div className="order-last w-full sm:order-none sm:w-auto sm:flex-1">
-            <label className="flex items-center gap-3 min-w-0">
-              <span className="text-xs text-base-content/60">Context</span>
-              <ContextFilter contexts={contexts} value={scope.context} onChange={scope.select} />
-            </label>
-          </div>
-          <span className="flex-1 sm:hidden" />
+          {page !== 'network' && (
+            <div className="order-last w-full sm:order-none sm:w-auto sm:flex-1">
+              <label className="flex items-center gap-3 min-w-0">
+                <span className="text-xs text-base-content/60">Context</span>
+                <ContextFilter contexts={contexts} value={scope.context} onChange={scope.select} />
+              </label>
+            </div>
+          )}
+          <span className={page === 'network' ? 'flex-1' : 'flex-1 sm:hidden'} />
           <span className="text-xs text-base-content/60 hidden sm:block">{timezone}</span>
           <ThemeToggle dark={dark} onChange={changeTheme} />
           <span className="badge badge-outline gap-2">
@@ -109,7 +113,9 @@ export function Shell({
               {navigation.map((item) => (
                 <li key={item.id}>
                   <a
-                    href={scope.href(pagePaths[item.id])}
+                    href={
+                      item.id === 'network' ? pagePaths.network : scope.href(pagePaths[item.id])
+                    }
                     className={(page === 'task' ? 'tasks' : page) === item.id ? 'menu-active' : ''}
                     aria-current={
                       (page === 'task' ? 'tasks' : page) === item.id ? 'page' : undefined
@@ -117,7 +123,7 @@ export function Shell({
                   >
                     <item.icon size={18} />
                     {item.title}
-                    {item.id === 'tasks' && (
+                    {item.id === 'tasks' && taskCount !== undefined && (
                       <span className="badge badge-sm badge-ghost ml-auto">{taskCount}</span>
                     )}
                   </a>

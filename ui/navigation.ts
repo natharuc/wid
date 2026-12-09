@@ -2,6 +2,7 @@ export const pagePaths = {
   day: '/',
   tasks: '/tasks',
   month: '/month',
+  network: '/network',
   agents: '/agents',
   settings: '/settings',
 } as const;

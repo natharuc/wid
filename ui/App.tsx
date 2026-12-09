@@ -6,14 +6,20 @@ import { DayOverview } from './DayOverview';
 import { ActivityView } from './ActivityView';
 import { AgentsView, SettingsView } from './SettingsView';
 import { Shell } from './Shell';
-import { pageFromPath } from './navigation';
+import { pageFromPath, type Page } from './navigation';
 import { TaskDetailPage } from './TaskDetailPage';
 import { useDashboard } from './useDashboard';
 import { useWorkContext } from './WorkContext';
 import { DayDetails } from './DayDetails';
 import { CalendarDayModal } from './CalendarDayModal';
+import { NetworkPage } from './NetworkView';
+
 export function App() {
   const page = pageFromPath(window.location.pathname);
+  return page === 'network' ? <NetworkPage /> : <WorkDashboard page={page} />;
+}
+
+function WorkDashboard({ page }: { page: Exclude<Page, 'network'> }) {
   const requestedDay = new URLSearchParams(window.location.search).get('day') ?? '';
   const [day, setDay] = useState(
     isCalendarDay(requestedDay) ? requestedDay : localDay(new Date().toISOString()),

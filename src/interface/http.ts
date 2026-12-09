@@ -16,6 +16,13 @@ import type { AgentManager } from '../infrastructure/agents.js';
 import { makeMcp, type WorkGateway } from './mcp.js';
 import { VERSION } from '../version.js';
 import { makeWorkDigest } from '../domain/work-digest.js';
+import {
+  networkAgentGranted,
+  networkAgentReport,
+  networkRouter,
+  type NetworkHttpOptions,
+} from './network-http.js';
+import type { NetworkMcpGateway } from './network-mcp.js';
 
 export function createApp(options: {
   work: WorkService;
@@ -24,6 +31,7 @@ export function createApp(options: {
   webPath: string;
   onShutdown?: () => void;
   instanceId?: string;
+  network?: NetworkHttpOptions;
 }) {
   const { work, settings, agents } = options;
   const app = express();
@@ -47,6 +55,12 @@ export function createApp(options: {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   });
+  app.use('/api', (req, res, next) => {
+    if (!['GET', 'HEAD'].includes(req.method) && req.headers['x-wid-client'] !== 'wid')
+      return res.status(403).json({ error: 'WID client header required' });
+    next();
+  });
+  if (options.network) app.use('/api/network', networkRouter(options.network));
   app.use(express.json({ limit: '128kb' }));
   app.get('/health', (_req, res) =>
     res.json({ service: 'wid', version: VERSION, instanceId: options.instanceId }),
@@ -81,8 +95,27 @@ export function createApp(options: {
       throw new WorkError('Agent is disabled in WID.', 403);
   };
   app.all('/mcp/:agent', async (req, res) => {
-    await enabled(String(req.params.agent));
-    const server = makeMcp(gateway, String(req.params.agent));
+    const agent = String(req.params.agent) as AgentId;
+    await enabled(agent);
+    const network = options.network;
+    const authorization = req.get('authorization');
+    let networkGateway: NetworkMcpGateway | undefined;
+    if (network && authorization) {
+      const granted = await (async () =>
+        (await network.authorizes(authorization)) &&
+        (await networkAgentGranted(network, agent)))().catch(() => false);
+      if (granted) {
+        res.setHeader('Cache-Control', 'no-store');
+        networkGateway = {
+          report: async (kind, days) => {
+            if (!(await network.authorizes(authorization)))
+              throw new Error('The network access key was rejected.');
+            return networkAgentReport(network, agent, kind, days);
+          },
+        };
+      }
+    }
+    const server = makeMcp(gateway, agent, networkGateway);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -93,11 +126,6 @@ export function createApp(options: {
     });
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
-  });
-  app.use('/api', (req, res, next) => {
-    if (!['GET', 'HEAD'].includes(req.method) && req.headers['x-wid-client'] !== 'wid')
-      return res.status(403).json({ error: 'WID client header required' });
-    next();
   });
   const queryContext = (req: express.Request) => contextSchema.optional().parse(req.query.context);
   app.get('/api/contexts', async (_req, res) => res.json(await work.contexts()));
@@ -191,8 +219,8 @@ export function createApp(options: {
     setTimeout(() => options.onShutdown?.(), 50);
   });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
-  app.get(['/tasks', '/month', '/agents', '/settings', '/task/:id'], (_req, res) =>
-    res.sendFile(resolve(options.webPath, 'index.html')),
+  app.get(['/tasks', '/month', '/agents', '/settings', '/network', '/task/:id'], (_req, res) =>
+    res.sendFile('index.html', { root: resolve(options.webPath) }),
   );
   app.use(express.static(resolve(options.webPath)));
   app.use(

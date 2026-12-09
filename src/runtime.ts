@@ -15,6 +15,16 @@ import { RuntimeLog, diagnosticError } from './infrastructure/runtime-log.js';
 import { readDesiredState } from './infrastructure/runtime-state.js';
 import { superviseRuntime, type SupervisorOptions } from './infrastructure/runtime-supervisor.js';
 import { WindowsAutostart } from './infrastructure/windows-autostart.js';
+import { NetworkFiles } from './infrastructure/network-files.js';
+import { NetworkSnapshots } from './application/network-snapshots.js';
+import { WindowsNetworkCollector } from './infrastructure/windows-network-collector.js';
+import { PrivateNetworkDirectory } from './infrastructure/private-network-directory.js';
+import { AiReports } from './application/ai-reports.js';
+import { AiReportFiles } from './infrastructure/ai-report-files.js';
+import { NetworkRisk } from './application/network-risk.js';
+import { NetworkRiskFiles } from './infrastructure/network-risk-files.js';
+import { classifyApplication } from './domain/ai-app-catalog.js';
+import { NetworkMcpAccess } from './interface/network-mcp.js';
 
 export { instanceId } from './infrastructure/runtime-identity.js';
 export { readDesiredState, setDesiredState } from './infrastructure/runtime-state.js';
@@ -64,6 +74,23 @@ export async function runServer(directory: string) {
   await requireRunning(directory);
   const lease = await acquireRuntimeLease(directory, 'service');
   const log = new RuntimeLog(directory, undefined, 'backend');
+  const networkFiles = new NetworkFiles(directory);
+  const privateNetwork = new PrivateNetworkDirectory(directory);
+  const ai = new AiReports(new AiReportFiles(privateNetwork));
+  const risk = new NetworkRisk(new NetworkRiskFiles(directory));
+  const network = new NetworkSnapshots(
+    new WindowsNetworkCollector(),
+    networkFiles,
+    async (snapshot) => {
+      const rules = await ai.classificationRules();
+      await risk.observe(
+        snapshot,
+        undefined,
+        (application) => classifyApplication(application, rules)?.service ?? null,
+      );
+    },
+    () => risk.prune(),
+  );
   let database: Awaited<ReturnType<typeof openDatabase>> | undefined;
   await log.write('backend_starting');
   try {
@@ -88,6 +115,7 @@ export async function runServer(directory: string) {
       );
       server.closeIdleConnections();
       await drained;
+      await network.close();
       await database!.close();
       await log.write('backend_stopped', { reason });
       await lease.release();
@@ -107,6 +135,15 @@ export async function runServer(directory: string) {
       agents,
       instanceId: instanceId(directory),
       webPath: fileURLToPath(new URL('../web/', import.meta.url)),
+      network: {
+        network,
+        ai,
+        risk,
+        agentAccess: new NetworkMcpAccess(privateNetwork),
+        agentEnabled: async (agent) => (await settings.read()).agents[agent],
+        authorizes: (header) => networkFiles.authorizes(header),
+        timezone: async () => (await settings.read()).timezone,
+      },
       onShutdown: () => {
         void close('shutdown_requested');
       },
@@ -118,6 +155,7 @@ export async function runServer(directory: string) {
     });
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', terminate);
+    network.start();
     await log.write('backend_listening', { port: config.port, instanceId: instanceId(directory) });
     console.log(`WID http://127.0.0.1:${config.port}\nData: ${directory}`);
   } catch (error) {

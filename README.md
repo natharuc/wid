@@ -30,7 +30,7 @@ wid agent cursor
 
 Open a **new agent session** to load MCP and its instructions. `npm install` does not modify global configuration; `wid setup` only detects clients. Activation is explicit and reversible.
 
-The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Version 0.6.5 is distributed through GitHub; it is not published to the npm registry.
+The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Release packages are distributed through GitHub.
 
 ### Automatic startup and recovery on Windows
 
@@ -60,7 +60,7 @@ wid --version
 wid autostart install
 ```
 
-Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin release 0.6.5, use `https://github.com/natharuc/wid/releases/download/v0.6.5/wid.tgz`.
+Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin a published version, use the `wid.tgz` asset under its release tag.
 
 You can also install from source, with an automatic local build:
 
@@ -85,6 +85,24 @@ npm install -g github:natharuc/wid
 - An optional Claude Code `SessionStart` hook as a recording reminder.
 - JSON export with sources, original timestamps, and correction history.
 - External system URLs belong to tasks and evidence events. This version has no global tool configuration, synchronization, or external credentials.
+
+## Network snapshots and local text checks
+
+On Windows, open **Network** and follow its instructions to unlock the view with `wid network access` from your own terminal. Keep that access key private. Choose the exact process names you want to observe and confirm the scope before enabling. The same controls are available in the CLI:
+
+```sh
+wid network status
+wid network enable --application ollama.exe --retention-days 1 --consent
+wid network pause
+wid network resume
+wid network disable
+wid network report
+wid network purge --confirm
+```
+
+Use `--application` once per process name. Disable to approve a different scope. Pause and disable survive a restart. The dashboard shows sampled TCP connections, local UDP endpoints, partial attribution and AI catalog hints based on exact process names. Sampling occurs once per minute. WID retains up to 240 snapshots, each capped at 250 rows, within the selected one-to-seven-day retention window. Continuous collection fills the count limit in approximately four hours. Export contains daily observation counts by application and protocol without socket addresses or ports. Deleting snapshots requires pause or disable and applies only to network data.
+
+**AI Usage** separates catalog observations from explicitly imported aggregates. **Data Protection** presents report-only findings and checks text or a UTF-8 file you deliberately submit in the unlocked view. On any supported platform, `wid security check` accepts UTF-8 text through stdin (maximum 64 KiB). Results contain categories, rule IDs, counts and confidence in the match. Submitted text and matches are transient. Review possible matches before sharing. See [scope, storage, and known coverage gaps](docs/network-snapshots.md).
 
 ## Work summaries and evidence
 
@@ -289,7 +307,7 @@ Disabling Claude also removes this installation's hook. The hook never records r
 
 The default directory is `%LOCALAPPDATA%/wid` on Windows and `~/.local/share/wid` on other platforms. It contains `settings.json`, the `postgres/` database, and a lock for the active process. Change it with `WID_DATA_DIR` or `--data-dir` (use the same directory for commands and agents).
 
-- No telemetry, conversation import, screenshots, or automatic uploads.
+- No external telemetry, conversation import, screenshots, or automatic uploads. Windows socket snapshots require explicit local consent and stay in separate owner-restricted local files.
 - Record work summaries, never complete prompts, credentials, or sensitive data.
 - The database and configuration files are local; protect access to your account and disk. There is no application-level encryption or authentication between processes on the same user/machine.
 - HTTP restricts host and origin to localhost and requires a dedicated header for API mutations. External sites receive no CORS access.

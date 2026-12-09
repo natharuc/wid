@@ -10,6 +10,12 @@ import {
 } from '../domain/work.js';
 import { rules } from '../infrastructure/agent-rules.js';
 import { VERSION } from '../version.js';
+import {
+  networkMcpDays,
+  networkMcpReportSchema,
+  type NetworkMcpGateway,
+  type NetworkMcpKind,
+} from './network-mcp.js';
 
 export interface WorkGateway {
   create(input: unknown, source: Source): Promise<unknown>;
@@ -29,7 +35,7 @@ const estimateSchema = z.object({
   idempotencyKey: z.string().min(1).max(200),
   ...identity,
 });
-export function makeMcp(gateway: WorkGateway, agent: string) {
+export function makeMcp(gateway: WorkGateway, agent: string, network?: NetworkMcpGateway) {
   const server = new McpServer({ name: 'wid', version: VERSION }, { instructions: rules });
   const result = async (action: () => Promise<unknown>) => {
     try {
@@ -145,5 +151,50 @@ export function makeMcp(gateway: WorkGateway, agent: string) {
     },
     () => result(() => gateway.contexts()),
   );
+  if (network) {
+    const reports: Array<{ name: string; kind: NetworkMcpKind; description: string }> = [
+      {
+        name: 'wid_network_summary',
+        kind: 'network',
+        description:
+          'Read aggregate local TCP and UDP snapshot counts and coverage. Transfer bytes are unavailable.',
+      },
+      {
+        name: 'wid_ai_usage_report',
+        kind: 'ai',
+        description:
+          'Read aggregate catalog matches and unknown classifications from observed sockets. Requests, model usage, tokens and costs are unavailable.',
+      },
+      {
+        name: 'wid_security_summary',
+        kind: 'security',
+        description:
+          'Read aggregate counts of local network risk findings. These counts do not establish sensitive data exposure.',
+      },
+    ];
+    for (const { name, kind, description } of reports) {
+      server.registerTool(
+        name,
+        {
+          description: `${description} The owner can revoke access. Agent clients may send these results to an external service. Use only when the user requests aggregate network information.`,
+          inputSchema: { days: networkMcpDays.default(1) },
+          annotations: { readOnlyHint: true, openWorldHint: false },
+        },
+        ({ days }) =>
+          result(async () => {
+            try {
+              const report = networkMcpReportSchema.parse(await network.report(kind, days));
+              if (report.kind !== kind || report.days !== days)
+                throw new Error('Unexpected report scope.');
+              return report;
+            } catch {
+              throw new Error(
+                'Aggregate network report unavailable. Check the local sharing grant.',
+              );
+            }
+          }),
+      );
+    }
+  }
   return server;
 }

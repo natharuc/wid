@@ -12,12 +12,18 @@ import {
   stopRuntime,
 } from './interface/runtime-commands.js';
 import { VERSION } from './version.js';
+import { aiCommand, networkCommand, securityReportCommand } from './interface/network-commands.js';
+import { securityCommand } from './interface/security-command.js';
 
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
       'data-dir': { type: 'string' },
+      application: { type: 'string', multiple: true },
+      'retention-days': { type: 'string' },
+      consent: { type: 'boolean' },
+      confirm: { type: 'boolean' },
       agent: { type: 'string' },
       background: { type: 'boolean' },
       disable: { type: 'boolean' },
@@ -31,7 +37,7 @@ async function main() {
   const { settings, agents } = composition(directory);
   if (values.help || command === 'help')
     return console.log(
-      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nNo network exposure, telemetry or transcript collection.`,
+      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service, no telemetry or transcript collection.`,
     );
   switch (command) {
     case 'setup':
@@ -93,6 +99,16 @@ async function main() {
       console.log(JSON.stringify(await response.json(), null, 2));
       break;
     }
+    case 'network':
+      await networkCommand(directory, target, values);
+      break;
+    case 'ai':
+      await aiCommand(directory, target, !!values.consent, positionals.length > 2);
+      break;
+    case 'security':
+      if (target === 'report' && positionals.length === 2) await securityReportCommand(directory);
+      else await securityCommand(target, positionals.length > 2);
+      break;
     case 'status':
       await runtimeStatus(directory);
       break;
