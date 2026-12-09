@@ -29,7 +29,10 @@ export interface NetworkSnapshot {
 export class NetworkConflictError extends Error {}
 
 export type NetworkCommand =
-  | { action: 'enable'; body: { consent: true; expectedApplications: string[] } }
+  | {
+      action: 'enable' | 'approve-applications';
+      body: { consent: true; expectedApplications: string[] };
+    }
   | { action: 'pause' | 'resume' | 'disable'; body: Record<string, never> }
   | { action: 'purge'; body: { confirm: true } };
 

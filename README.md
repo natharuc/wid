@@ -88,7 +88,7 @@ npm install -g github:natharuc/wid
 
 ## Network snapshots and local text checks
 
-On Windows, open **Network** from a browser running in your Windows session. The dashboard opens a local session automatically and detects supported agents with dedicated executable names. Review the displayed scope and select **Enable collection** to authorize it. The CLI also supports an explicit application scope:
+On Windows, open **Network** from a browser running in your Windows session. The dashboard shows observed sockets, samples, reported AI calls, open risks and whether confirmed exposures are known. Open **Network settings** and select **Enable collection** to authorize the detected applications. If collection is already set up, **Approve detected applications** adds the new detections to your selection. The CLI also supports an explicit application scope:
 
 ```sh
 wid network status

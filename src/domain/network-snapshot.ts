@@ -14,9 +14,11 @@ export const networkApplicationNameSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._ -]*$/, 'Use an exact process name, without a path.')
   .transform((name) => name.toLowerCase().replace(/\.exe$/, ''))
   .refine((name) => !name.endsWith('.exe') && name.trim() === name, 'Use one exact process name.');
+export const maximumNetworkApplications = 24;
+
 const applications = z
   .array(networkApplicationNameSchema)
-  .max(24)
+  .max(maximumNetworkApplications)
   .transform((names) => [...new Set(names)]);
 const retentionDays = z.number().int().min(1).max(7);
 

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { Settings2 } from 'lucide-react';
 import { api, type Settings } from './api';
 import { AiUsageView } from './AiUsageView';
 import { DataProtectionView } from './DataProtectionView';
-import { NetworkCollection } from './NetworkCollection';
-import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
+import { NetworkCollectionStatus } from './NetworkCollection';
+import { NetworkOverview } from './NetworkOverview';
+import type { ReportDays } from './NetworkReportTable';
+import { NetworkSettingsDialog } from './NetworkSettingsDialog';
 import { NetworkSnapshots } from './NetworkSnapshots';
 import { NetworkSummary } from './NetworkSummary';
 import { Shell } from './Shell';
@@ -120,20 +122,27 @@ function NetworkDashboard({
   timezone: string;
 }) {
   const session = useNetworkSession(initialStatus);
+  const [days, setDays] = useState<ReportDays>(1);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const revision = session.snapshots[0]?.id ?? '';
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm">
+          <span>Collection</span>
+          <NetworkCollectionStatus status={session.status} />
+        </div>
         <button
           type="button"
           className="btn btn-outline btn-sm"
-          disabled={session.busy || session.loading}
-          onClick={() => void session.refresh()}
+          aria-haspopup="dialog"
+          onClick={() => setSettingsOpen(true)}
         >
-          <RefreshCw size={16} aria-hidden="true" />
-          Refresh collection
+          <Settings2 size={16} aria-hidden="true" />
+          Network settings
         </button>
       </div>
-      {session.notice && (
+      {!settingsOpen && session.notice && (
         <p className="alert alert-error alert-soft text-sm" role="alert">
           {session.notice}
         </p>
@@ -143,16 +152,8 @@ function NetworkDashboard({
           {session.refreshError}
         </p>
       )}
-      <NetworkCollection
-        status={session.status}
-        timezone={timezone}
-        busy={session.busy || session.loading}
-        run={session.run}
-      />
-      <NetworkSummary
-        applications={session.status.applications}
-        revision={session.snapshots[0]?.id ?? ''}
-      />
+      <NetworkOverview days={days} onDaysChange={setDays} timezone={timezone} revision={revision} />
+      <NetworkSummary days={days} applications={session.status.applications} revision={revision} />
       {(!session.refreshError || session.snapshots.length > 0) && (
         <NetworkSnapshots
           snapshots={session.snapshots}
@@ -160,74 +161,13 @@ function NetworkDashboard({
           loading={session.loading}
         />
       )}
-      <NetworkHistoryActions
-        busy={session.busy}
-        recording={session.status.state === 'recording'}
-        run={session.run}
-      />
+      {settingsOpen && (
+        <NetworkSettingsDialog
+          session={session}
+          timezone={timezone}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
-  );
-}
-
-function NetworkHistoryActions({
-  busy,
-  recording,
-  run,
-}: {
-  busy: boolean;
-  recording: boolean;
-  run: ReturnType<typeof useNetworkSession>['run'];
-}) {
-  const [confirming, setConfirming] = useState(false);
-  async function purge() {
-    if (await run({ action: 'purge', body: { confirm: true } })) setConfirming(false);
-  }
-  return (
-    <section className="card bg-base-100 border border-base-300">
-      <div className="card-body p-4 sm:p-6 gap-3">
-        <h2 className="card-title text-base">Network history</h2>
-        <p className="text-sm text-base-content/70">
-          The JSON export contains daily socket observation counts by application and protocol.
-        </p>
-        <div className="card-actions">
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => void run({ action: 'export' })}
-            disabled={busy}
-          >
-            <Download size={16} aria-hidden="true" />
-            Export summary
-          </button>
-          {!confirming && (
-            <button
-              type="button"
-              className="btn btn-ghost text-error"
-              onClick={() => setConfirming(true)}
-              disabled={busy || recording}
-            >
-              Purge network history
-            </button>
-          )}
-        </div>
-        {recording && (
-          <p className="text-sm text-base-content/70">
-            Pause collection before deleting snapshots.
-          </p>
-        )}
-        {confirming && !recording && (
-          <NetworkPurgeConfirmation<{ snapshots: number; findings: number }>
-            path="purge-preview"
-            describe={({ snapshots, findings }) =>
-              `Delete ${snapshots} saved network snapshots and ${findings} metadata findings?`
-            }
-            cancel={() => setConfirming(false)}
-            confirm={purge}
-            action="Delete snapshots and findings"
-            busy={busy}
-          />
-        )}
-      </div>
-    </section>
   );
 }

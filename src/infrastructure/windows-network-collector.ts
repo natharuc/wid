@@ -9,6 +9,8 @@ import {
 
 const maxProcesses = 128;
 const snapshotTimeoutMs = 12_000;
+const packageSnapshotTimeoutMs = 22_000;
+const packageScopes = ['gemini-cli', 'github-copilot'];
 const execute = promisify(execFile);
 const powerShellPath = win32.join(
   process.env.SystemRoot ?? 'C:\\Windows',
@@ -18,8 +20,11 @@ const powerShellPath = win32.join(
   'powershell.exe',
 );
 
-function snapshotScript(names: readonly string[]) {
+function snapshotScript(names: readonly string[], processIds: readonly number[] | undefined) {
   const encodedNames = Buffer.from(JSON.stringify(names), 'utf8').toString('base64');
+  const processRestriction = processIds?.length
+    ? ` AND (${processIds.map((id) => `ProcessId = ${id}`).join(' OR ')})`
+    : '';
   return `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -36,7 +41,90 @@ function Test-CurrentOwner($processRecord) {
 }
 
 function Get-ScopedProcesses($predicate) {
-  Get-CimInstance -ClassName Win32_Process -Property Name,ProcessId,SessionId,CreationDate -Filter "SessionId = $sessionId AND ($predicate)"
+  Get-CimInstance -ClassName Win32_Process -Property Name,ProcessId,SessionId,CreationDate -Filter "SessionId = $sessionId AND ($predicate)${processRestriction}"
+}
+
+function Get-LocalPackagePath($value) {
+  if ($value -notmatch '^[a-z]:[\\\\/]') { return $null }
+  $path = [IO.Path]::GetFullPath($value)
+  $root = [IO.Path]::GetPathRoot($path)
+  if ([IO.DriveInfo]::new($root).DriveType -ne [IO.DriveType]::Fixed) { return $null }
+  return $path
+}
+
+function Test-LocalPackageFile($path) {
+  $current = [IO.Path]::GetPathRoot($path)
+  foreach ($segment in ($path.Substring($current.Length) -split '\\\\')) {
+    $current = [IO.Path]::Combine($current, $segment)
+    if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+  }
+  return [IO.File]::Exists($path)
+}
+
+function Test-NpmEntry($entry, $packageRoot, $packageName, $command, $target) {
+  $manifest = [IO.Path]::Combine($packageRoot, 'package.json')
+  if (-not (Test-LocalPackageFile $entry) -or -not (Test-LocalPackageFile $manifest)) { return $false }
+  $file = [IO.FileInfo]::new($manifest)
+  if ($file.Length -gt 65536) { return $false }
+  $package = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json
+  return $package.name -ceq $packageName -and
+    $null -ne $package.bin -and $package.bin.PSObject.Properties[$command].Value -ceq $target
+}
+
+function Test-GeminiEntry($commandLine) {
+  # Allow the two numeric memory options from Gemini's own worker relaunch before its entry point.
+  $executable = '^ *(?:"[^"\\r\\n]+"|[^" \\t]+)[ \\t]+'
+  $memoryOptions = '(?:(?:--max-old-space-size|--max-external-pointer-table-size)=[0-9]{1,12}[ \\t]+){0,2}'
+  $scriptArgument = '(?:"(?<quoted>[a-z]:[\\\\/][^"\\r\\n]+)"|(?<bare>[a-z]:[\\\\/][^"\\s]+))(?=[ \\t]|$)'
+  if ($commandLine -notmatch ($executable + $memoryOptions + $scriptArgument)) {
+    return $false
+  }
+  $path = Get-LocalPackagePath ($Matches.quoted + $Matches.bare)
+  if (!$path -or $path -notmatch '^(?<root>.*\\\\node_modules\\\\@google\\\\gemini-cli)\\\\(?<startup>dist\\\\index\\.js|bundle\\\\gemini\\.js)$') { return $false }
+  $packageRoot = $Matches.root
+  $target = $Matches.startup.ToLowerInvariant().Replace('\\', '/')
+  return Test-NpmEntry $path $packageRoot '@google/gemini-cli' 'gemini' $target
+}
+
+function Test-GitHubCopilotEntry($executablePath) {
+  $path = Get-LocalPackagePath $executablePath
+  if (!$path) { return $false }
+  if ($path -match '^(?<root>.*\\\\node_modules\\\\@github\\\\(?<name>copilot-win32-(?:x64|arm64)))\\\\copilot\\.exe$') {
+    $packageRoot = $Matches.root
+    $command = $Matches.name.ToLowerInvariant()
+    return Test-NpmEntry $path $packageRoot "@github/$command" $command 'copilot.exe'
+  }
+  $userPackages = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'Microsoft\\WinGet\\Packages')
+  $machinePackages = [IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'), 'WinGet\\Packages')
+  foreach ($root in @($userPackages, $machinePackages)) {
+    $packagePath = '^{0}\\\\GitHub\\.Copilot(?:\\.Prerelease)?_Microsoft\\.Winget\\.Source_8wekyb3d8bbwe\\\\copilot\\.exe$' -f [regex]::Escape($root)
+    if ($path -notmatch $packagePath) { continue }
+    if (-not (Test-LocalPackageFile $path)) { return $false }
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+    return $version.CompanyName -eq 'GitHub Inc.' -and $version.ProductName -eq 'GitHub Copilot CLI' -and $version.OriginalFilename -eq 'copilot.exe'
+  }
+  return $false
+}
+
+function Get-ApplicationScope($candidate) {
+  $name = $candidate.Name.ToLowerInvariant() -replace '\\.exe$', ''
+  $isGeminiCandidate = $name -eq 'node' -and $names -contains 'gemini-cli'
+  $isCopilotCandidate = $name -eq 'copilot' -and $names -contains 'github-copilot'
+  if ($isGeminiCandidate -or $isCopilotCandidate) {
+    try {
+      # Read only the metadata needed for this already verified current-session owner.
+      $property = if ($isGeminiCandidate) { 'CommandLine' } else { 'ExecutablePath' }
+      $details = Get-CimInstance -ClassName Win32_Process -Property Name,ProcessId,SessionId,CreationDate,$property -Filter "ProcessId = $($candidate.ProcessId) AND SessionId = $sessionId"
+      if ($null -ne $details -and $details.CreationDate -eq $candidate.CreationDate -and $details.Name -eq $candidate.Name) {
+        if ($isGeminiCandidate -and (Test-GeminiEntry $details.CommandLine)) { return 'gemini-cli' }
+        if ($isCopilotCandidate -and (Test-GitHubCopilotEntry $details.ExecutablePath)) { return 'github-copilot' }
+      }
+    } catch {
+      # Metadata and package provenance are optional. Keep unmatched candidates out of the logical scope.
+    }
+  }
+  if ($name -notin @('gemini-cli', 'github-copilot') -and $names -contains $name) { return $name }
+  return $null
 }
 
 function Get-ScopedEndpoints($protocol, [uint32[]]$processIds) {
@@ -60,7 +148,8 @@ function Get-ScopedProcessOwners($predicate) {
       $skipped += 1
       continue
     }
-    $owners[[uint32]$candidate.ProcessId] = $candidate
+    $application = Get-ApplicationScope $candidate
+    if ($application) { $owners[[uint32]$candidate.ProcessId] = @{ process = $candidate; application = $application } }
   }
   return @{
     owners = $owners
@@ -69,25 +158,31 @@ function Get-ScopedProcessOwners($predicate) {
   }
 }
 
-function Confirm-ScopedProcessOwners($predicate, $owners) {
+function Confirm-ScopedProcessOwners($owners) {
   $confirmed = @{}
-  foreach ($candidate in (Get-ScopedProcesses $predicate | Select-Object -First ${maxProcesses + 1})) {
-    $processId = [uint32]$candidate.ProcessId
-    $original = $owners[$processId]
-    if ($null -eq $original -or $candidate.CreationDate -ne $original.CreationDate -or $candidate.Name -ne $original.Name) {
-      continue
+  $ownerIds = @($owners.Keys)
+  for ($start = 0; $start -lt $ownerIds.Count; $start += 16) {
+    $end = [Math]::Min($start + 15, $ownerIds.Count - 1)
+    $predicate = ($ownerIds[$start..$end] | ForEach-Object { "ProcessId = $_" }) -join ' OR '
+    foreach ($candidate in (Get-ScopedProcesses $predicate)) {
+      $processId = [uint32]$candidate.ProcessId
+      $entry = $owners[$processId]
+      $original = $entry.process
+      if ($null -eq $original -or $candidate.CreationDate -ne $original.CreationDate -or $candidate.Name -ne $original.Name) {
+        continue
+      }
+      if (Test-CurrentOwner $candidate) { $confirmed[$processId] = $entry.application }
     }
-    if (Test-CurrentOwner $candidate) { $confirmed[$processId] = $candidate }
   }
   return $confirmed
 }
 
 function ConvertTo-SocketObservations($protocol, $endpoints, $owners) {
   foreach ($endpoint in $endpoints) {
-    $candidate = $owners[[uint32]$endpoint.OwningProcess]
-    if ($null -eq $candidate) { continue }
+    $application = $owners[[uint32]$endpoint.OwningProcess]
+    if ($null -eq $application) { continue }
     $row = @{
-      application = ($candidate.Name.ToLowerInvariant() -replace '\\.exe$', '')
+      application = $application
       protocol = $protocol
       localAddress = [string]$endpoint.LocalAddress
       localPort = [int]$endpoint.LocalPort
@@ -103,7 +198,14 @@ function ConvertTo-SocketObservations($protocol, $endpoints, $owners) {
 }
 
 try {
-  $predicate = ($names | ForEach-Object { "Name = '$_.exe'" }) -join ' OR '
+  $predicate = ($names | ForEach-Object {
+    switch ($_) {
+      # Windows only uses this as a database predicate. Read the candidate's full line after owner verification.
+      'gemini-cli' { "(Name = 'node.exe' AND CommandLine LIKE '%@google%gemini-cli%')" }
+      'github-copilot' { "Name = 'copilot.exe'" }
+      default { "Name = '$_.exe'" }
+    }
+  }) -join ' OR '
   $scope = Get-ScopedProcessOwners $predicate
   $rows = @()
   if ($scope.owners.Count -gt 0) {
@@ -111,7 +213,7 @@ try {
     $tcp = @(Get-ScopedEndpoints 'tcp' $processIds)
     $udp = @(Get-ScopedEndpoints 'udp' $processIds)
     $scope.truncated = $scope.truncated -or ($tcp.Count + $udp.Count -gt ${networkRowLimit})
-    $confirmed = Confirm-ScopedProcessOwners $predicate $scope.owners
+    $confirmed = Confirm-ScopedProcessOwners $scope.owners
     $scope.skipped += $scope.owners.Count - $confirmed.Count
     $rows = @(& {
       ConvertTo-SocketObservations 'tcp' $tcp $confirmed
@@ -133,6 +235,18 @@ try {
 
 export class WindowsNetworkCollector {
   readonly available = process.platform === 'win32';
+  private readonly processIds: readonly number[] | undefined;
+
+  constructor(options: { processIds?: readonly number[] } = {}) {
+    if (
+      options.processIds &&
+      (!options.processIds.length ||
+        options.processIds.length > 16 ||
+        options.processIds.some((pid) => !Number.isInteger(pid) || pid < 1 || pid > 0xffffffff))
+    )
+      throw new Error('The process restriction requires up to 16 valid Windows process IDs.');
+    this.processIds = options.processIds ? [...options.processIds] : undefined;
+  }
 
   async collect(processNames: readonly string[], signal?: AbortSignal) {
     if (!this.available)
@@ -142,7 +256,9 @@ export class WindowsNetworkCollector {
       throw new Error('Specify 1 to 24 exact Windows executable names without paths or wildcards.');
     }
     const names = scope.data;
-    const encoded = Buffer.from(snapshotScript(names), 'utf16le').toString('base64');
+    const encoded = Buffer.from(snapshotScript(names, this.processIds), 'utf16le').toString(
+      'base64',
+    );
     let stdout: string;
     try {
       ({ stdout } = await execute(
@@ -151,7 +267,9 @@ export class WindowsNetworkCollector {
         {
           windowsHide: true,
           encoding: 'utf8',
-          timeout: snapshotTimeoutMs,
+          timeout: names.some((name) => packageScopes.includes(name))
+            ? packageSnapshotTimeoutMs
+            : snapshotTimeoutMs,
           maxBuffer: 128 * 1024,
           signal,
         },

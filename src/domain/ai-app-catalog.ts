@@ -1,6 +1,6 @@
 import type { AiCatalogRule } from './ai-usage.js';
 
-export const AI_APP_CATALOG_VERSION = 2;
+export const AI_APP_CATALOG_VERSION = 3;
 export const bundledAiRules: readonly AiCatalogRule[] = [
   {
     id: 'chatgpt',
@@ -34,14 +34,14 @@ export const bundledAiRules: readonly AiCatalogRule[] = [
   {
     id: 'copilot',
     service: 'GitHub Copilot',
-    aliases: [],
+    aliases: ['github-copilot'],
     domains: ['githubcopilot.com'],
     category: 'ide-cli',
   },
   {
     id: 'gemini',
     service: 'Gemini',
-    aliases: ['gemini'],
+    aliases: ['gemini', 'gemini-cli'],
     domains: ['gemini.google.com', 'generativelanguage.googleapis.com'],
     category: 'browser',
   },

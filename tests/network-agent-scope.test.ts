@@ -12,7 +12,7 @@ test('known native process aliases follow detected or enabled agents without add
     { id: 'claude', detected: true, enabled: false },
     { id: 'custom', detected: true, enabled: true },
   ];
-  const expected = ['claude', 'codex', 'opencode', 'opencode-cli'];
+  const expected = ['claude', 'codex', 'gemini-cli', 'github-copilot', 'opencode', 'opencode-cli'];
   assert.deepEqual(suggestAgentApplications(entries), expected);
   assert.deepEqual(suggestAgentApplications([...entries].reverse()), expected);
 });
@@ -31,6 +31,8 @@ test('exact detected executable names can supplement agent visibility without br
     'msedge.exe',
     'Code.exe',
     'copilot.exe',
+    'gemini-cli.exe',
+    'github-copilot.exe',
     'cursor-helper.exe',
     'C:\\Programs\\opencode.exe',
   ];

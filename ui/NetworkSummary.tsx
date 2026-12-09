@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { observationTime } from './NetworkSnapshots';
-import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import { NetworkReportTable, type ReportDays } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 
 interface ProtocolObservations {
@@ -31,8 +31,6 @@ interface NetworkSummaryData {
   firstObservationAt: string | null;
   lastObservationAt: string | null;
   snapshotCount: number;
-  truncatedSnapshots: number;
-  attributionSkipped: number;
   protocols: ProtocolObservations[];
   applications: ApplicationObservations[];
   destinations: DestinationObservations[];
@@ -40,13 +38,14 @@ interface NetworkSummaryData {
 }
 
 export function NetworkSummary({
+  days,
   applications,
   revision,
 }: {
+  days: ReportDays;
   applications: string[];
   revision: string;
 }) {
-  const [days, setDays] = useState<ReportDays>(1);
   const [application, setApplication] = useState('');
   const query = new URLSearchParams({ days: String(days) });
   if (application) query.set('application', application);
@@ -68,7 +67,6 @@ export function NetworkSummary({
         <div className="card-body p-4 sm:p-6 gap-3">
           <h2 className="card-title text-base">Network summary</h2>
           <div className="flex flex-wrap items-end gap-4">
-            <NetworkReportWindow value={days} onChange={setDays} />
             <form className="flex flex-wrap items-end gap-2" onSubmit={applyFilter}>
               <label className="fieldset">
                 <span className="fieldset-legend">Application filter</span>
@@ -123,20 +121,6 @@ function NetworkCoverage({ data }: { data: NetworkSummaryData }) {
   }
   return (
     <>
-      <dl className="grid gap-3 sm:grid-cols-3 text-sm">
-        <div>
-          <dt className="text-base-content/70">Retained snapshots</dt>
-          <dd className="text-lg font-semibold tabular-nums">{data.snapshotCount}</dd>
-        </div>
-        <div>
-          <dt className="text-base-content/70">Truncated snapshots</dt>
-          <dd className="text-lg font-semibold tabular-nums">{data.truncatedSnapshots}</dd>
-        </div>
-        <div>
-          <dt className="text-base-content/70">Attributions skipped</dt>
-          <dd className="text-lg font-semibold tabular-nums">{data.attributionSkipped}</dd>
-        </div>
-      </dl>
       <p className="text-sm text-base-content/70">
         {data.firstObservationAt && (
           <time dateTime={data.firstObservationAt}>

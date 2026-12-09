@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   defaultNetworkSettings,
+  maximumNetworkApplications,
   networkCollectionSchema,
   networkConsentSchema,
   networkSnapshotIntervalMs,
@@ -88,6 +89,31 @@ export class NetworkSnapshots {
         applications: consent.applications,
         retentionDays: consent.retentionDays,
       });
+    });
+    this.sample();
+  }
+
+  async approveDetectedApplications(
+    detectedApplications: readonly string[],
+    approvedAdditions: readonly string[],
+  ) {
+    await this.serialize(async () => {
+      await this.loadSettings();
+      this.requireWindows();
+      if (this.settings.state === 'disabled')
+        throw new NetworkControlError('Enable collection to approve the detected scope.');
+      const currentApplications = this.settings.applications;
+      const additions = detectedApplications.filter((name) => !currentApplications.includes(name));
+      if (
+        !additions.length ||
+        additions.length !== approvedAdditions.length ||
+        additions.some((name, index) => name !== approvedAdditions[index])
+      ) {
+        throw new NetworkControlError('Detected applications changed. Review the updated list.');
+      }
+      if (currentApplications.length + additions.length > maximumNetworkApplications)
+        throw new NetworkControlError('The approved applications exceed the collection limit.');
+      await this.save({ ...this.settings, applications: [...currentApplications, ...additions] });
     });
     this.sample();
   }

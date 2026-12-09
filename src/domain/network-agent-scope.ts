@@ -6,16 +6,22 @@ interface AgentDetection {
   enabled: boolean;
 }
 
-const dedicatedAgentProcesses: ReadonlyMap<string, readonly string[]> = new Map([
+const supportedAgentScopes: ReadonlyMap<string, readonly string[]> = new Map([
   ['codex', ['codex']],
   ['claude', ['claude']],
   ['cursor', ['cursor']],
   ['opencode', ['opencode', 'opencode-cli']],
+  ['gemini', ['gemini-cli']],
+  ['copilot', ['github-copilot']],
 ]);
 
-// Gemini's npm command runs under Node. Copilot's Windows name is shared with other products.
+// Shared host names are never sufficient evidence for the reserved CLI scopes.
 const distinguishableProcesses = new Set([
-  ...Array.from(dedicatedAgentProcesses.values()).flat(),
+  'codex',
+  'claude',
+  'cursor',
+  'opencode',
+  'opencode-cli',
   'chatgpt',
   'gemini',
   'deepseek',
@@ -33,7 +39,7 @@ export function suggestAgentApplications(
   const applications = new Set<string>();
   for (const agent of agents) {
     if (!agent.detected && !agent.enabled) continue;
-    for (const process of dedicatedAgentProcesses.get(agent.id) ?? []) applications.add(process);
+    for (const scope of supportedAgentScopes.get(agent.id) ?? []) applications.add(scope);
   }
   for (const executable of detectedExecutableNames) {
     const process = networkApplicationNameSchema.safeParse(executable);

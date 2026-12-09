@@ -114,6 +114,19 @@ export class AiReports {
     return (await this.store.readMetrics()).length;
   }
 
+  reportedUsage(days: number, timezone: string) {
+    return this.serialize(async () => {
+      const { firstDay, lastDay } = reportWindow(days, timezone);
+      const cutoff = reportWindow(90, timezone).firstDay;
+      const all = await this.store.readMetrics();
+      const retained = all.filter((record) => record.day >= cutoff);
+      if (retained.length !== all.length) await this.store.saveMetrics(retained);
+      return retained
+        .filter((record) => record.day >= firstDay && record.day <= lastDay)
+        .sort((a, b) => b.day.localeCompare(a.day));
+    });
+  }
+
   async report(
     snapshots: NetworkSnapshot[],
     days: number,
@@ -135,7 +148,6 @@ export class AiReports {
       confidence: 'low';
     };
     const observations = new Map<string, Observation>();
-    const { firstDay, lastDay } = reportWindow(days, timezone);
     let unattributed = 0;
     for (const snapshot of snapshots) {
       const day = localDay(snapshot.observedAt, timezone);
@@ -170,14 +182,7 @@ export class AiReports {
         });
       }
     }
-    const metrics = await this.serialize(async () => {
-      const all = await this.store.readMetrics();
-      const retained = all.filter((record) => record.day >= reportWindow(90, timezone).firstDay);
-      if (retained.length !== all.length) await this.store.saveMetrics(retained);
-      return retained
-        .filter((record) => record.day >= firstDay && record.day <= lastDay)
-        .sort((a, b) => b.day.localeCompare(a.day));
-    });
+    const metrics = await this.reportedUsage(days, timezone);
     return {
       timezone,
       days,

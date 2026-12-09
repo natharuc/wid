@@ -273,7 +273,7 @@ test(
     const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/network`;
     const headers = { Authorization: 'Bearer synthetic-test-key' };
 
-    for (const path of ['status', 'snapshots', 'export']) {
+    for (const path of ['status', 'snapshots', 'overview', 'export']) {
       const response = await fetch(`${endpoint}/${path}`, {
         headers: { Authorization: 'Bearer unknown' },
       });
@@ -322,6 +322,23 @@ test(
     assert.equal(store.snapshots.length, 1);
     assert.deepEqual(await (await requestPurge(true, headers)).json(), { removed: 1 });
     assert.deepEqual(store.snapshots, []);
+    const overview = await fetch(`${endpoint}/overview?days=1`, { headers });
+    assert.equal(overview.status, 200);
+    assert.deepEqual(await overview.json(), {
+      days: 1,
+      snapshotCount: 0,
+      socketObservations: null,
+      observedApplications: null,
+      observedDestinations: null,
+      reportedAiRequests: null,
+      reportingSources: 0,
+      openRisks: null,
+      confirmedExposures: null,
+      truncatedSnapshots: 0,
+      attributionSkipped: 0,
+      latestObservationAt: null,
+      coverage: 'unknown',
+    });
 
     const origin = new URL(endpoint).origin;
     const sessionHeaders = {
@@ -375,6 +392,41 @@ test(
     assert.equal((await store.readSettings()).state, 'disabled');
     assert.equal((await enable({ expectedApplications: suggestions, consent: true })).status, 204);
     assert.deepEqual((await store.readSettings()).applications, suggestions);
+    const approveApplications = (
+      expectedApplications: string[],
+      headers: Record<string, string> = browserHeaders,
+    ) =>
+      fetch(`${endpoint}/approve-applications`, {
+        method: 'POST',
+        headers: { ...purgeHeaders, ...headers },
+        body: JSON.stringify({ expectedApplications, consent: true }),
+      });
+    suggestions = ['codex', 'gemini-cli', 'github-copilot'];
+    const recordingStatus = await fetch(`${endpoint}/status`, { headers: browserHeaders });
+    assert.deepEqual((await recordingStatus.json()).suggestedApplications, suggestions);
+    const additions = ['gemini-cli', 'github-copilot'];
+    assert.equal((await approveApplications(additions, {})).status, 401);
+    assert.equal((await approveApplications(['gemini-cli'])).status, 409);
+    assert.deepEqual((await store.readSettings()).applications, ['claude', 'codex']);
+    assert.equal((await approveApplications(additions)).status, 204);
+    assert.equal((await approveApplications(additions)).status, 409);
+    assert.deepEqual(await store.readSettings(), {
+      version: 1,
+      state: 'recording',
+      applications: ['claude', 'codex', ...additions],
+      retentionDays: 1,
+    });
+
+    await network.changeState('pause');
+    suggestions = [...suggestions, 'opencode'];
+    assert.equal((await approveApplications(['opencode'])).status, 204);
+    assert.equal((await store.readSettings()).state, 'paused');
+    assert.deepEqual((await store.readSettings()).applications, [
+      'claude',
+      'codex',
+      ...additions,
+      'opencode',
+    ]);
     now += 31 * 60_000;
     assert.equal((await fetch(`${endpoint}/status`, { headers: browserHeaders })).status, 401);
   },

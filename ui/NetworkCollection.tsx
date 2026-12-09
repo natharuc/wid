@@ -7,6 +7,31 @@ const stateLabels = {
   recording: 'Recording',
 };
 
+const applicationLabels: Readonly<Record<string, string>> = {
+  'gemini-cli': 'Gemini CLI',
+  'github-copilot': 'GitHub Copilot',
+  codex: 'Codex',
+  claude: 'Claude',
+  cursor: 'Cursor',
+  opencode: 'OpenCode',
+};
+
+function displayApplication(name: string) {
+  return Object.hasOwn(applicationLabels, name) ? applicationLabels[name] : name;
+}
+
+export function NetworkCollectionStatus({ status }: { status: NetworkStatus }) {
+  const recording = status.available && status.state === 'recording';
+  return (
+    <span
+      role="status"
+      className={`badge ${recording ? 'badge-success badge-soft' : 'badge-outline'}`}
+    >
+      {status.available ? stateLabels[status.state] : 'Unavailable on this computer'}
+    </span>
+  );
+}
+
 export function NetworkCollection({
   status,
   timezone,
@@ -23,18 +48,13 @@ export function NetworkCollection({
     <section className="card bg-base-100 border border-base-300">
       <div className="card-body p-4 sm:p-6 gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="card-title text-base">Collection</h2>
-          <span
-            role="status"
-            className={`badge ${recording ? 'badge-success badge-soft' : 'badge-outline'}`}
-          >
-            {status.available ? stateLabels[status.state] : 'Unavailable on this computer'}
-          </span>
+          <h3 className="card-title text-base">Collection</h3>
+          <NetworkCollectionStatus status={status} />
         </div>
         <p className="text-sm text-base-content/70">
           WID samples established TCP connections and local UDP endpoints for selected applications
-          in your Windows user session. Snapshots can miss short connections. Traffic volume, UDP
-          destinations and AI requests are unavailable.
+          in your Windows user session. Snapshots can miss short connections. Transfer sizes and
+          remote UDP destinations are unavailable from these samples.
         </p>
         <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
           <div>
@@ -66,14 +86,13 @@ export function NetworkCollection({
             {status.lastError}
           </p>
         )}
-        {status.available && status.state === 'disabled' && (
-          <DetectedApplications applications={status.suggestedApplications} busy={busy} run={run} />
-        )}
         {status.available && status.state !== 'disabled' && (
           <>
             <dl className="text-sm">
               <dt className="text-base-content/70">Selected applications</dt>
-              <dd className="font-medium break-words">{status.applications.join(', ')}</dd>
+              <dd className="font-medium break-words">
+                {status.applications.map(displayApplication).join(', ')}
+              </dd>
             </dl>
             <div className="card-actions">
               <button
@@ -95,52 +114,70 @@ export function NetworkCollection({
             </div>
           </>
         )}
+        {status.available && <DetectedApplications status={status} busy={busy} run={run} />}
       </div>
     </section>
   );
 }
 
 function DetectedApplications({
-  applications,
+  status,
   busy,
   run,
 }: {
-  applications: string[];
+  status: NetworkStatus;
   busy: boolean;
   run: (command: NetworkCommand) => Promise<boolean>;
 }) {
-  const enable = () =>
+  const enabling = status.state === 'disabled';
+  const detected = status.suggestedApplications;
+  const approved = new Set(status.applications);
+  const additions = detected.filter((application) => !approved.has(application));
+  const approve = () =>
     void run({
-      action: 'enable',
-      body: { consent: true, expectedApplications: applications },
+      action: enabling ? 'enable' : 'approve-applications',
+      body: { consent: true, expectedApplications: enabling ? detected : additions },
     });
   return (
     <section className="space-y-3 border-t border-base-300 pt-4">
-      <h3 className="text-sm font-medium">Detected applications</h3>
-      {applications.length > 0 ? (
-        <>
-          <ul className="flex flex-wrap gap-2" aria-label="Detected applications">
-            {applications.map((name) => (
-              <li key={name} className="badge badge-outline">
-                {name}
+      <h4 className="text-sm font-medium">Detected applications</h4>
+      {detected.length > 0 ? (
+        <ul className="flex flex-wrap gap-2" aria-label="Detected applications">
+          {detected.map((name) => {
+            const needsApproval = !enabling && !approved.has(name);
+            return (
+              <li
+                key={name}
+                className={`badge ${needsApproval ? 'badge-primary badge-soft' : 'badge-outline'}`}
+              >
+                {displayApplication(name)}
+                {needsApproval && ' · Approval needed'}
               </li>
-            ))}
-          </ul>
-          <p className="text-sm text-base-content/70">
-            Enable collection to approve local network sampling for the listed applications.
-          </p>
-        </>
+            );
+          })}
+        </ul>
       ) : (
         <p className="text-sm text-base-content/70">No supported applications detected.</p>
       )}
-      <button
-        className="btn btn-primary"
-        type="button"
-        onClick={enable}
-        disabled={busy || !applications.length}
-      >
-        Enable collection
-      </button>
+      {(enabling || additions.length > 0) && (
+        <>
+          {detected.length > 0 && (
+            <p className="text-sm text-base-content/70">
+              {enabling
+                ? 'Enable collection to approve local network sampling for the listed applications.'
+                : 'Approve local network sampling for the applications marked Approval needed.'}
+            </p>
+          )}
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={approve}
+            disabled={busy || detected.length === 0}
+          >
+            {enabling ? 'Enable collection' : 'Approve detected applications'}
+          </button>
+        </>
+      )}
     </section>
   );
 }

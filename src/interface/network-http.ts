@@ -4,11 +4,13 @@ import { NetworkControlError, type NetworkSnapshots } from '../application/netwo
 import { AiReportConflict, reportWindow, type AiReports } from '../application/ai-reports.js';
 import { AI_APP_CATALOG_VERSION, classifyApplication } from '../domain/ai-app-catalog.js';
 import {
+  maximumNetworkApplications,
   networkApplicationNameSchema,
   networkSnapshotLimit,
   networkSnapshotPageLimit,
 } from '../domain/network-snapshot.js';
 import { summarizeNetwork } from '../domain/network-summary.js';
+import { summarizeNetworkOverview } from '../domain/network-overview.js';
 import { localDay } from '../domain/time.js';
 import { NetworkRiskError, type NetworkRisk } from '../application/network-risk.js';
 import { approvalDecision, maximumRiskFindings } from '../domain/network-risk.js';
@@ -41,7 +43,10 @@ const reportDays = z.enum(['1', '7', '30']).default('1').transform(Number);
 const automaticCollectionConsent = z
   .object({
     consent: z.literal(true),
-    expectedApplications: z.array(networkApplicationNameSchema).min(1).max(24),
+    expectedApplications: z
+      .array(networkApplicationNameSchema)
+      .min(1)
+      .max(maximumNetworkApplications),
   })
   .strict();
 
@@ -109,10 +114,9 @@ export function networkRouter(options: NetworkHttpOptions) {
   router.use(json({ limit: '400kb' }));
   router.get('/status', async (_req, res) => {
     const status = await network.status();
-    const suggestedApplications =
-      status.available && status.state === 'disabled'
-        ? ((await options.suggestedApplications?.()) ?? [])
-        : [];
+    const suggestedApplications = status.available
+      ? ((await options.suggestedApplications?.()) ?? [])
+      : [];
     res.json({ ...status, suggestedApplications });
   });
   if (agentAccess) {
@@ -165,6 +169,21 @@ export function networkRouter(options: NetworkHttpOptions) {
     const application = networkApplicationNameSchema.optional().parse(req.query.application);
     const zone = await timezone();
     res.json(summarizeNetwork(await snapshotsFor(days, zone), zone, days, application));
+  });
+  router.get('/overview', async (req, res) => {
+    const days = reportDays.parse(req.query.days);
+    const zone = await timezone();
+    const { firstDay, lastDay } = reportWindow(days, zone);
+    const [snapshots, metrics, findings] = await Promise.all([
+      snapshotsFor(days, zone),
+      ai?.reportedUsage(days, zone) ?? [],
+      risk?.findings() ?? [],
+    ]);
+    const windowFindings = findings.filter(({ observedAt }) => {
+      const day = localDay(observedAt, zone);
+      return day >= firstDay && day <= lastDay;
+    });
+    res.json(summarizeNetworkOverview(snapshots, metrics, windowFindings, days));
   });
   if (ai) {
     router.get('/catalog', async (_req, res) => res.json(await ai.catalog()));
@@ -236,6 +255,12 @@ export function networkRouter(options: NetworkHttpOptions) {
       const { retentionDays } = await network.status();
       await network.enable({ applications, retentionDays, consent: true });
     }
+    res.status(204).end();
+  });
+  router.post('/approve-applications', async (req, res) => {
+    const { expectedApplications } = automaticCollectionConsent.parse(req.body);
+    const detectedApplications = (await options.suggestedApplications?.()) ?? [];
+    await network.approveDetectedApplications(detectedApplications, expectedApplications);
     res.status(204).end();
   });
   for (const action of ['pause', 'resume', 'disable'] as const) {

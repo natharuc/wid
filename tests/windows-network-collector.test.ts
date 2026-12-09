@@ -181,3 +181,112 @@ test(
     }
   },
 );
+
+test(
+  'logical CLI scopes recognize package entry points and exclude unrelated Node and Copilot executables',
+  { skip: !windows, timeout: 35_000 },
+  async () => {
+    const directory = await mkdtemp(join(resolve('node_modules'), '.wid-cli-attribution-test-'));
+    const clients: ReturnType<typeof spawn>[] = [];
+    const launch = async (executable: string, args: string[]) => {
+      const client = spawn(executable, args, {
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        windowsHide: true,
+      });
+      clients.push(client);
+      const [endpoints] = (await once(client, 'message', {
+        signal: AbortSignal.timeout(5_000),
+      })) as [SyntheticEndpoint[]];
+      return endpoints;
+    };
+    const geminiPackage = async (prefix: string, target: string) => {
+      const root = join(directory, prefix, 'node_modules', '@google', 'gemini-cli');
+      const [folder, filename] = target.split('/');
+      await mkdir(join(root, folder), { recursive: true });
+      await writeFile(
+        join(root, 'package.json'),
+        JSON.stringify({ name: '@google/gemini-cli', type: 'module', bin: { gemini: target } }),
+      );
+      const entry = join(root, folder, filename);
+      await writeFile(entry, syntheticSockets);
+      return entry;
+    };
+    try {
+      const currentGemini = await geminiPackage('published npm', 'bundle/gemini.js');
+      const legacyGemini = await geminiPackage('workspace npm', 'dist/index.js');
+      const copilotRoot = join(directory, 'node_modules', '@github', 'copilot-win32-x64');
+      const unrelatedDirectory = join(directory, 'unrelated');
+      await mkdir(copilotRoot, { recursive: true });
+      await mkdir(unrelatedDirectory);
+      await writeFile(
+        join(copilotRoot, 'package.json'),
+        JSON.stringify({
+          name: '@github/copilot-win32-x64',
+          bin: { 'copilot-win32-x64': 'copilot.exe' },
+        }),
+      );
+      const githubCopilot = join(copilotRoot, 'copilot.exe');
+      const unrelatedCopilot = join(unrelatedDirectory, 'copilot.exe');
+      await copyFile(process.execPath, githubCopilot);
+      await copyFile(process.execPath, unrelatedCopilot);
+      const genericNode = join(unrelatedDirectory, 'other.mjs');
+      await writeFile(genericNode, syntheticSockets);
+
+      const [bundlePorts, distPorts, npmCopilotPorts, otherNodePorts, otherCopilotPorts] =
+        await Promise.all([
+          launch(process.execPath, [
+            '--max-old-space-size=3072',
+            currentGemini,
+            'private-synthetic-argument',
+          ]),
+          launch(process.execPath, [legacyGemini]),
+          launch(githubCopilot, ['--input-type=module', '-e', syntheticSockets]),
+          launch(process.execPath, [genericNode, currentGemini]),
+          launch(unrelatedCopilot, ['--input-type=module', '-e', syntheticSockets]),
+        ]);
+      const collector = new WindowsNetworkCollector({
+        processIds: clients.map((client) => client.pid!),
+      });
+      const snapshot = await collector.collect(['gemini-cli', 'github-copilot']);
+      assert.equal(snapshot.rows.length, 18);
+      assert.equal(snapshot.attributionSkipped, 0);
+      for (const [application, endpoints] of [
+        ['gemini-cli', [...bundlePorts, ...distPorts]],
+        ['github-copilot', npmCopilotPorts],
+      ] as const) {
+        for (const { tcpPort, udpPort } of endpoints) {
+          assert.ok(
+            snapshot.rows.some(
+              (row) => row.application === application && row.localPort === tcpPort,
+            ),
+          );
+          assert.ok(
+            snapshot.rows.some(
+              (row) => row.application === application && row.localPort === udpPort,
+            ),
+          );
+        }
+      }
+      for (const { tcpPort, udpPort } of [...otherNodePorts, ...otherCopilotPorts]) {
+        assert.ok(
+          !snapshot.rows.some((row) => row.localPort === tcpPort || row.localPort === udpPort),
+        );
+      }
+      assert.doesNotMatch(
+        JSON.stringify(snapshot),
+        /private-synthetic-argument|node_modules|copilot\.exe/i,
+      );
+    } finally {
+      await Promise.all(
+        clients.map(async (client) => {
+          if (!client.pid || client.exitCode !== null || client.signalCode !== null) return;
+          const exited = once(client, 'exit');
+          if (client.connected) client.disconnect();
+          else client.kill();
+          await exited;
+        }),
+      );
+      await removeFixture(directory);
+    }
+  },
+);

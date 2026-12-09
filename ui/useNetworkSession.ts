@@ -77,8 +77,11 @@ export function useNetworkSession(initialStatus: NetworkStatus) {
       return !signal.aborted;
     } catch (error) {
       if (signal.aborted) return false;
-      if (action.action === 'enable' && error instanceof NetworkConflictError)
-        setNotice('Review the current applications before enabling collection.');
+      if (
+        (action.action === 'enable' || action.action === 'approve-applications') &&
+        error instanceof NetworkConflictError
+      )
+        setNotice('Review the detected applications and confirm the current list.');
       else
         setNotice(action.action === 'export' ? 'Export failed.' : 'Could not update collection.');
       return false;
