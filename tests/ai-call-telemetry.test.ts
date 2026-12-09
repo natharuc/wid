@@ -13,7 +13,10 @@ import {
   telemetryKey,
   telemetryKeyHeader,
 } from '../src/infrastructure/ai-call-telemetry-access.js';
-import { configureAgentTelemetry } from '../src/infrastructure/agent-telemetry-configuration.js';
+import {
+  configureAgentTelemetry,
+  configuredAgentTelemetryApplications,
+} from '../src/infrastructure/agent-telemetry-configuration.js';
 
 const clock = new Date('2026-12-09T03:15:00Z');
 const zone = 'America/Sao_Paulo';
@@ -223,6 +226,14 @@ test('agent configuration is automatic, local and preserves existing exporters a
   assert.equal(parse(geminiSettings).telemetry.logPrompts, false);
   assert.equal(parse(geminiSettings).telemetry.target, 'local');
   assert.doesNotMatch(codexSettings + geminiSettings, /fixture-only-local-key/);
+  assert.deepEqual(
+    await configuredAgentTelemetryApplications(options.port, options.localOwnerKey, home),
+    ['codex', 'gemini-cli'],
+  );
+  assert.deepEqual(
+    await configuredAgentTelemetryApplications(options.port, 'another-installation', home),
+    [],
+  );
   assert.deepEqual(await configureAgentTelemetry(options), []);
   const userExporter = '[otel]\nmetrics_exporter = "none"\n';
   const geminiOptOut = '{"telemetry":{"enabled":false}}\n';
@@ -231,4 +242,8 @@ test('agent configuration is automatic, local and preserves existing exporters a
   assert.deepEqual(await configureAgentTelemetry(options), []);
   assert.equal(await readFile(codexPath, 'utf8'), userExporter);
   assert.equal(await readFile(geminiPath, 'utf8'), geminiOptOut);
+  assert.deepEqual(
+    await configuredAgentTelemetryApplications(options.port, options.localOwnerKey, home),
+    [],
+  );
 });

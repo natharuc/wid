@@ -52,6 +52,14 @@ export function NetworkCallAgentView({
                 {report.data?.agent.label ?? 'AI call details'}
               </h2>
               {report.data && <CallTotal agent={report.data.agent} />}
+              {report.data?.agent.requests === null &&
+                report.data.agent.requestBasis !== 'ambiguous' &&
+                report.data.agent.callCollection === 'awaiting' && (
+                  <p className="max-w-prose text-sm text-base-content/70">
+                    The agent loads telemetry settings when it starts. Call counts appear after its
+                    first report.
+                  </p>
+                )}
             </div>
             <NetworkReportWindow value={days} onChange={onDaysChange} />
           </div>
@@ -92,10 +100,12 @@ function AgentNetworkIndicators({ agent }: { agent: CallAgentSummary }) {
           </dd>
         </div>
       )}
-      <div>
-        <dt className="text-base-content/70">Reporting sources</dt>
-        <dd className="font-medium tabular-nums">{formatCallCount(agent.reportingSources)}</dd>
-      </div>
+      {agent.reportingSources > 0 && (
+        <div>
+          <dt className="text-base-content/70">Reporting sources</dt>
+          <dd className="font-medium tabular-nums">{formatCallCount(agent.reportingSources)}</dd>
+        </div>
+      )}
       <div>
         <dt className="text-base-content/70">Socket observations</dt>
         <dd className="font-medium tabular-nums">{formatCallCount(agent.socketObservations)}</dd>

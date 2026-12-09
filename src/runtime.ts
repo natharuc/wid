@@ -31,7 +31,10 @@ import { verifyWindowsPeerOwner } from './infrastructure/windows-peer-owner.js';
 import { suggestAgentApplications } from './domain/network-agent-scope.js';
 import { AiCallTelemetry } from './application/ai-call-telemetry.js';
 import { AiCallTelemetryFiles } from './infrastructure/ai-call-telemetry-files.js';
-import { configureAgentTelemetry } from './infrastructure/agent-telemetry-configuration.js';
+import {
+  configureAgentTelemetry,
+  configuredAgentTelemetryApplications,
+} from './infrastructure/agent-telemetry-configuration.js';
 
 export { instanceId } from './infrastructure/runtime-identity.js';
 export { readDesiredState, setDesiredState } from './infrastructure/runtime-state.js';
@@ -230,6 +233,12 @@ export async function runServer(directory: string) {
         suggestedApplications: detectNetworkApplications,
         automaticUsage: windows
           ? (days, timezone) => callTelemetry.usage(days, timezone)
+          : undefined,
+        configuredTelemetryApplications: windows
+          ? async () => {
+              const key = await networkFiles.getAccessKey();
+              return key ? configuredAgentTelemetryApplications(config.port, key) : [];
+            }
           : undefined,
       },
       onShutdown: () => {

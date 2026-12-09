@@ -104,6 +104,7 @@ test('agent dashboards retain approved identities and do not attribute provider 
     requestBasis: 'automatic',
     openRisks: 1,
     socketObservations: 2,
+    callCollection: 'unconfigured',
   });
   assert.deepEqual(byId.get('codex')?.findings, [openCodex, reviewedCodex]);
   assert.deepEqual(byId.get('gemini-cli')?.findings, [openGemini]);
@@ -111,6 +112,7 @@ test('agent dashboards retain approved identities and do not attribute provider 
   assert.equal(byId.get('reported:gemini')?.agent.requests, '23');
   assert.equal(byId.get('reported:gemini')?.agent.openRisks, 0);
   assert.equal(byId.get('github-copilot')?.agent.requests, null);
+  assert.equal(byId.get('github-copilot')?.agent.callCollection, 'unsupported');
   assert.equal(byId.get('github-copilot')?.agent.requestBasis, 'none');
   assert.equal(byId.get('reported:github copilot')?.agent.requests, '8');
   assert.equal(byId.get('opencode')?.agent.socketObservations, 0);
@@ -147,6 +149,40 @@ test('client measurements take precedence over overlapping reports while preserv
   assert.deepEqual(
     measured.usage.map(({ id }) => id),
     ['native-second', 'a', 'b', 'native-first'],
+  );
+});
+
+test('collection status distinguishes waiting, an empty period, paused, unconfigured and unsupported', () => {
+  const evidence = {
+    applications: ['codex', 'gemini-cli', 'github-copilot'],
+    snapshots: [],
+    findings: [],
+    reportedUsage: [],
+    automaticUsage: [],
+  };
+  const statuses = (
+    capturingApplications: string[],
+    configuredApplications: string[],
+    previousUsage: StoredUsageRecord[] = [],
+  ) =>
+    Object.fromEntries(
+      buildAiCallDashboards({
+        ...evidence,
+        callCollection: { capturingApplications, configuredApplications, previousUsage },
+      }).map(({ agent }) => [agent.id, agent.callCollection]),
+    );
+  assert.deepEqual(statuses(evidence.applications, ['codex']), {
+    codex: 'awaiting',
+    'gemini-cli': 'unconfigured',
+    'github-copilot': 'unsupported',
+  });
+  assert.deepEqual(
+    statuses(['codex'], ['codex', 'gemini-cli'], [usage({ service: 'Codex', requests: '0' })]),
+    {
+      codex: 'outside-window',
+      'gemini-cli': 'paused',
+      'github-copilot': 'unsupported',
+    },
   );
 });
 

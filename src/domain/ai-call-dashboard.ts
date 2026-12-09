@@ -1,4 +1,5 @@
 import { bundledAiRules, classifyApplication } from './ai-app-catalog.js';
+import { telemetryAgents, telemetrySources } from './ai-call-telemetry.js';
 import type { AiCatalogRule, StoredUsageRecord } from './ai-usage.js';
 import type { NetworkFinding } from './network-risk.js';
 import type { NetworkSnapshot } from './network-snapshot.js';
@@ -8,12 +9,22 @@ interface CallAgentIdentity {
   label: string;
 }
 
+export type CallCollectionState =
+  'unsupported' | 'awaiting' | 'unconfigured' | 'paused' | 'outside-window';
+
+interface CallCollectionStatus {
+  capturingApplications: readonly string[];
+  configuredApplications: readonly string[];
+  previousUsage: readonly StoredUsageRecord[];
+}
+
 export interface CallAgentSummary extends CallAgentIdentity {
   requests: string | null;
   reportingSources: number;
   requestBasis: 'automatic' | 'reported' | 'ambiguous' | 'none';
   openRisks: number;
   socketObservations: number;
+  callCollection: CallCollectionState;
 }
 
 export interface CallAgentDashboard {
@@ -52,6 +63,24 @@ const clientsByService = new Map(
 function reportIdentity(service: string): CallAgentIdentity {
   const key = serviceKey(service);
   return clientsByService.get(key) ?? { id: `reported:${key}`, label: service };
+}
+
+function callCollectionState(
+  identity: CallAgentIdentity,
+  status?: CallCollectionStatus,
+): CallCollectionState {
+  const source = telemetryAgents
+    .map((agent) => telemetrySources[agent])
+    .find(({ application }) => application === identity.id);
+  if (!source) return 'unsupported';
+  if (!status) return 'unconfigured';
+  if (!status.capturingApplications.includes(source.application)) return 'paused';
+  if (!status.configuredApplications.includes(source.application)) return 'unconfigured';
+  return status.previousUsage.some(
+    ({ requests, service }) => requests !== null && service === source.service,
+  )
+    ? 'outside-window'
+    : 'awaiting';
 }
 
 interface CallAgentEvidence {
@@ -98,6 +127,7 @@ export function buildAiCallDashboards({
   reportedUsage,
   automaticUsage,
   rules = bundledAiRules,
+  callCollection,
 }: {
   applications: readonly string[];
   snapshots: readonly NetworkSnapshot[];
@@ -105,6 +135,7 @@ export function buildAiCallDashboards({
   reportedUsage: readonly StoredUsageRecord[];
   automaticUsage: readonly StoredUsageRecord[];
   rules?: readonly AiCatalogRule[];
+  callCollection?: CallCollectionStatus;
 }): CallAgentDashboard[] {
   const agents = new Map<string, CallAgentEvidence>();
   function forIdentity(identity: CallAgentIdentity) {
@@ -150,6 +181,7 @@ export function buildAiCallDashboards({
         ...summarizeRequests(entry),
         openRisks: entry.findings.filter(({ status }) => status === 'open').length,
         socketObservations: entry.socketObservations,
+        callCollection: callCollectionState(entry.identity, callCollection),
       },
       findings: [...entry.findings].sort((a, b) => b.observedAt.localeCompare(a.observedAt)),
       usage: [...entry.automaticUsage, ...entry.reportedUsage].sort((a, b) =>

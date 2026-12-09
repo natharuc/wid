@@ -33,6 +33,7 @@ export interface NetworkHttpOptions {
   timezone: () => Promise<string>;
   ai?: AiReports;
   automaticUsage?: (days: number, timezone: string) => Promise<StoredUsageRecord[]>;
+  configuredTelemetryApplications?: () => Promise<readonly string[]>;
   risk?: NetworkRisk;
   agentAccess?: NetworkMcpAccess;
   agentEnabled?: (agent: AgentId) => Promise<boolean>;
@@ -163,19 +164,20 @@ export function networkRouter(options: NetworkHttpOptions) {
     const zone = await timezone();
     res.json(summarizeNetwork(await snapshotsFor(days, zone), zone, days, application));
   });
-  async function overviewEvidence(days: number, zone: string) {
+  async function overviewEvidence(days: number, zone: string, automaticWindow = days) {
     const { firstDay, lastDay } = reportWindow(days, zone);
     const isInWindow = (day: string) => day >= firstDay && day <= lastDay;
     const [snapshots, reportedUsage, automaticUsage, findings] = await Promise.all([
       snapshotsFor(days, zone),
       ai?.reportedUsage(days, zone) ?? [],
-      options.automaticUsage?.(days, zone) ?? [],
+      options.automaticUsage?.(automaticWindow, zone) ?? [],
       risk?.findings() ?? [],
     ]);
     return {
       snapshots,
       reportedUsage,
       automaticUsage: automaticUsage.filter(({ day }) => isInWindow(day)),
+      automaticHistory: automaticUsage,
       findings: findings.filter(({ observedAt }) => isInWindow(localDay(observedAt, zone))),
     };
   }
@@ -204,16 +206,22 @@ export function networkRouter(options: NetworkHttpOptions) {
 
   async function callAgentDashboards(days: number) {
     const zone = await timezone();
-    const [evidence, status, suggested, rules] = await Promise.all([
-      overviewEvidence(days, zone),
+    const [evidence, status, suggested, rules, configuredApplications] = await Promise.all([
+      overviewEvidence(days, zone, 90),
       network.status(),
       options.suggestedApplications?.() ?? [],
       ai?.classificationRules(),
+      options.configuredTelemetryApplications?.() ?? [],
     ]);
     return buildAiCallDashboards({
       ...evidence,
       applications: [...status.applications, ...suggested],
       rules,
+      callCollection: {
+        capturingApplications: status.state === 'recording' ? status.applications : [],
+        configuredApplications,
+        previousUsage: evidence.automaticHistory,
+      },
     });
   }
 

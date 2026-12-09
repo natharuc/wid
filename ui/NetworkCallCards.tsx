@@ -5,6 +5,14 @@ import { useNetworkReport } from './useNetworkReport';
 
 const numberFormat = new Intl.NumberFormat('en');
 
+const callCollectionLabels = {
+  unsupported: 'Call counter unavailable',
+  awaiting: 'Waiting for call telemetry',
+  unconfigured: 'Call telemetry unavailable in agent settings',
+  paused: 'Call collection paused',
+  'outside-window': 'No call data for this period',
+} satisfies Record<CallAgentSummary['callCollection'], string>;
+
 export function formatCallCount(count: string | number) {
   return numberFormat.format(typeof count === 'string' ? BigInt(count) : count);
 }
@@ -67,7 +75,15 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
                       className="shrink-0 text-base-content/60"
                     />
                   </div>
-                  <CallTotal agent={agent} />
+                  <div className="space-y-1">
+                    <CallTotal agent={agent} />
+                    {agent.socketObservations > 0 && (
+                      <p className="text-xs text-base-content/70 tabular-nums">
+                        {formatCallCount(agent.socketObservations)} socket{' '}
+                        {agent.socketObservations === 1 ? 'observation' : 'observations'}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </a>
             </li>
@@ -78,11 +94,17 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
   );
 }
 
-export function CallTotal({ agent: { requests, requestBasis } }: { agent: CallAgentSummary }) {
+export function CallTotal({
+  agent: { requests, requestBasis, callCollection },
+}: {
+  agent: CallAgentSummary;
+}) {
   if (requests === null) {
     return (
       <p className="text-sm text-base-content/70">
-        {requestBasis === 'ambiguous' ? 'Call reports may overlap' : 'No calls recorded'}
+        {requestBasis === 'ambiguous'
+          ? 'Call reports may overlap'
+          : callCollectionLabels[callCollection]}
       </p>
     );
   }
