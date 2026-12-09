@@ -60,7 +60,7 @@ export function NetworkCollection({
         </div>
         <p className="text-sm text-base-content/70">
           WID samples established TCP connections and local UDP endpoints in your Windows user
-          session. Short connections may fall between samples.
+          session. Physical-adapter traffic totals cover the whole computer.
         </p>
         <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
           <div>

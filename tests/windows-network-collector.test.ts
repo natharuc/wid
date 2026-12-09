@@ -82,7 +82,23 @@ test(
     for (const name of ['*', '.exe', '../node.exe', 'C:\\Apps\\node.exe', "node' or '1'='1"]) {
       await assert.rejects(collector.collect([name]), /exact Windows executable names/);
     }
-    await assert.rejects(collector.collect([]), /exact Windows executable names/);
+  },
+);
+
+test(
+  'a Windows machine-only snapshot skips socket enumeration and exposes sanitized adapter counters',
+  { skip: !windows, timeout: 15_000 },
+  async () => {
+    const result = await new WindowsNetworkCollector().collect([]);
+    assert.deepEqual(result.rows, []);
+    assert.ok(result.adapterCountersAt);
+    for (const counter of result.adapterCounters ?? []) {
+      assert.match(counter.id, /^[a-f0-9]{64}$/);
+      assert.match(counter.label, /^Physical adapter \d+$/);
+      assert.match(counter.receivedBytes, /^\d+$/);
+      assert.match(counter.sentBytes, /^\d+$/);
+      assert.deepEqual(Object.keys(counter).sort(), ['id', 'label', 'receivedBytes', 'sentBytes']);
+    }
   },
 );
 

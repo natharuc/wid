@@ -2,6 +2,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { NetworkCallCards } from './NetworkCallCards';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
+import { networkPageHref } from './network-routes';
 import { useNetworkReport } from './useNetworkReport';
 
 interface NetworkOverviewMetrics {
@@ -38,7 +39,7 @@ export function NetworkOverview({
 }) {
   const report = useNetworkReport<NetworkOverviewMetrics>(`overview?days=${days}`, revision);
   return (
-    <div className="space-y-6" id="network">
+    <div className="space-y-6">
       <section className="space-y-3" aria-labelledby="network-ai-calls-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="network-ai-calls-heading" className="text-lg font-semibold">
@@ -49,9 +50,15 @@ export function NetworkOverview({
         <NetworkCallCards days={days} revision={revision} />
       </section>
       <section className="space-y-4" aria-labelledby="network-overview-heading">
-        <h2 id="network-overview-heading" className="text-lg font-semibold">
-          Network overview
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="network-overview-heading" className="text-lg font-semibold">
+            Network overview
+          </h2>
+          <a className="btn btn-outline btn-sm" href={networkPageHref('traffic', days)}>
+            View machine traffic
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </a>
+        </div>
         {report.loading && <p role="status">Loading network overview…</p>}
         {report.failed && (
           <div className="alert alert-warning alert-soft">
@@ -82,18 +89,20 @@ function OverviewIndicators({
           label="Observed sockets"
           value={metrics.socketObservations}
           detail="Socket observations across samples"
+          href={networkPageHref('connections', metrics.days)}
         />
         <OverviewMetric
-          label="Open risks"
+          label="Open network alerts"
           value={metrics.openRisks}
-          detail="Metadata findings awaiting review"
-          href="#data-protection"
+          detail="Connections and policy decisions to review"
+          href={networkPageHref('alerts', metrics.days)}
         />
         <OverviewMetric
-          label="Confirmed exposures"
+          label="Content exposure"
           value={metrics.confirmedExposures}
-          detail="Exposure requires transfer evidence"
-          href="#data-protection"
+          emptyValue="Not assessed"
+          detail="Network samples contain connection metadata"
+          href={networkPageHref('protection')}
         />
       </dl>
       <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-3">
@@ -133,11 +142,13 @@ function OverviewMetric({
   value,
   detail,
   href,
+  emptyValue = 'Unknown',
 }: {
   label: string;
   value: string | number | null;
   detail: string;
   href?: string;
+  emptyValue?: string;
 }) {
   return (
     <div className="stat min-w-0 rounded-box bg-base-100 border border-base-300 p-4">
@@ -154,7 +165,7 @@ function OverviewMetric({
       <dd
         className={`stat-value text-2xl break-all ${value === null ? 'text-base-content/70' : 'tabular-nums'}`}
       >
-        {formatCount(value)}
+        {value === null ? emptyValue : formatCount(value)}
       </dd>
       <dd className="stat-desc whitespace-normal">{detail}</dd>
     </div>

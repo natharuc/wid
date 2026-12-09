@@ -124,7 +124,7 @@ test(
   },
 );
 
-test('a fresh automatic scope starts without a form and adds newly detected agents', async (t) => {
+test('automatic collection starts with machine counters and adds newly detected agents', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const store = new InMemorySnapshotStore();
   const requests: string[][] = [];
@@ -134,7 +134,19 @@ test('a fresh automatic scope starts without a form and adds newly detected agen
       available: true,
       async collect(applications) {
         requests.push([...applications]);
-        return { ...sample, rows: [{ ...sample.rows[0], application: 'unrecognized' }] };
+        return {
+          ...sample,
+          rows: applications.length ? [{ ...sample.rows[0], application: 'unrecognized' }] : [],
+          adapterCountersAt: sample.observedAt,
+          adapterCounters: [
+            {
+              id: 'a'.repeat(64),
+              label: 'Physical adapter 1',
+              receivedBytes: '100',
+              sentBytes: '80',
+            },
+          ],
+        };
       },
     },
     store,
@@ -150,15 +162,19 @@ test('a fresh automatic scope starts without a form and adds newly detected agen
     state: 'recording',
     scopeMode: 'automatic',
   });
-  assert.deepEqual(requests, []);
+  assert.deepEqual(requests, [[]]);
+  const firstSnapshot = store.snapshots[0];
+  assert.ok(firstSnapshot.trafficSessionId);
+  assert.equal(firstSnapshot.adapterCounters?.[0].receivedBytes, '100');
   assert.equal((await network.capturePermission('codex')).recording, false);
 
   detected = ['codex'];
   t.mock.timers.tick(networkSnapshotIntervalMs);
-  await store.snapshotWritten.promise;
+  await setImmediate();
   assert.equal((await network.capturePermission('codex')).recording, true);
   assert.equal((await network.capturePermission('gemini-cli')).recording, false);
   assert.deepEqual(store.snapshots[0].rows, []);
+  assert.equal(store.snapshots[0].trafficSessionId, firstSnapshot.trafficSessionId);
 
   await network.changeState('pause');
   const paused = await network.capturePermission('codex');
@@ -166,12 +182,13 @@ test('a fresh automatic scope starts without a form and adds newly detected agen
   detected = ['gemini-cli', 'github-copilot'];
   t.mock.timers.tick(networkSnapshotIntervalMs);
   await setImmediate();
-  assert.deepEqual(requests, [['codex']]);
+  assert.deepEqual(requests, [[], ['codex']]);
   assert.deepEqual((await network.status()).applications, ['codex']);
 
   await network.changeState('resume');
   await setImmediate();
-  assert.deepEqual(requests, [['codex'], ['codex', 'gemini-cli', 'github-copilot']]);
+  assert.deepEqual(requests, [[], ['codex'], ['codex', 'gemini-cli', 'github-copilot']]);
+  assert.notEqual(store.snapshots[0].trafficSessionId, firstSnapshot.trafficSessionId);
   const permission = await network.capturePermission('gemini-cli');
   assert.equal(permission.recording, true);
   assert.ok(permission.sinceMs >= paused.sinceMs);
@@ -430,6 +447,11 @@ test(
     assert.equal(store.snapshots.length, 1);
     assert.deepEqual(await (await requestPurge(true, headers)).json(), { removed: 1 });
     assert.deepEqual(store.snapshots, []);
+    assert.equal((await fetch(`${endpoint}/traffic?days=1`)).status, 401);
+    const traffic = await fetch(`${endpoint}/traffic?days=1`, { headers });
+    assert.equal(traffic.status, 200);
+    assert.deepEqual((await traffic.json()).adapters, []);
+    assert.equal((await fetch(`${endpoint}/traffic?days=14`, { headers })).status, 400);
     const overview = await fetch(`${endpoint}/overview?days=1`, { headers });
     assert.equal(overview.status, 200);
     assert.deepEqual(await overview.json(), {

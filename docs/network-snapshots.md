@@ -20,7 +20,11 @@ WID provisions the 256-bit owner key automatically in its private directory for 
 
 The Windows collector confirms the Gemini npm entry point or the Copilot WinGet or npm package identity before sampling these processes. It checks the user's SID and Windows session and emits only the identified application and socket metadata. Windows command lines and executable paths used to verify an identity stay inside the collector. Scopes that require package verification allow up to 22 seconds per probe. A detected VS Code Copilot extension establishes availability. Its traffic remains unattributed when it uses a shared editor process. The collector excludes generic Node and Microsoft Copilot processes from the GitHub Copilot scope.
 
-Network opens on per-agent request totals and open findings for the selected period. Each agent has a detail view with its usage sources and open findings. Network findings use process and connection evidence and have no per-request linkage. A socket sample cannot confirm data exposure. Collection controls are in Network settings.
+Network opens on per-agent request totals and open alerts for the selected period. Dedicated links include `/network/codex`, `/network/ai-usage`, `/network/connections`, `/network/traffic`, `/network/data-protection`, `/network/alerts`, `/network/policy` and `/network/text-check`. Report periods use `?days=7` or `?days=30`. Previously saved hash links resolve to their current pages. Collection controls are in Network settings.
+
+### Machine traffic
+
+WID samples the Windows byte counters of active physical adapters and calculates download, upload and average rates for each measured interval. Traffic includes all applications using that adapter. Each adapter is reported separately. The report skips counter resets, unavailable samples and intervals across collection pauses or restarts. Report windows use the configured timezone and available snapshots. The first valid interval needs two samples. A peak indicates a measured rise in traffic, with its start and end times. The byte counts cannot identify the sending process or the data in transit. See [Windows adapter counters](https://learn.microsoft.com/en-us/powershell/module/netadapter/get-netadapterstatistics).
 
 ### AI observations and usage metrics
 
@@ -29,6 +33,8 @@ The standard local Windows instance configures Codex and Gemini CLI exporters au
 - Codex counts HTTP API attempts and WebSocket requests. Retries, warmup and non-inference API requests such as model discovery can contribute.
 - Gemini CLI counts the operation-duration histogram samples for generation requests. Aborts that the client omits are outside coverage.
 - GitHub Copilot CLI has socket and finding coverage. Its native request exporter requires HTTPS. WID does not install a new system certificate or enable that exporter automatically. Authorized provider or client aggregates can still be imported.
+
+Codex and Gemini CLI can report input, output and cached tokens. WID reads those counters from the supported sources and shows them separately. Cache counts may overlap input counts under the provider’s definition. Usage collection begins when the relevant metric arrives. Native telemetry does not supply a verified billing total.
 
 The request cards distinguish waiting for the first telemetry batch, collection paused, no count for the selected period, and an unavailable source. Zero requires an explicit count. A client process that was already running when WID set up telemetry starts reporting after its next restart. The source details show the unit and separate automatic and imported totals where their coverage could overlap. See [Codex OTel metrics](https://learn.chatgpt.com/docs/config-file/config-advanced#otel-metrics-emitted), [Gemini CLI telemetry](https://geminicli.com/docs/cli/telemetry/), and [Copilot OpenTelemetry requirements](https://docs.github.com/en/enterprise-cloud@latest/copilot/reference/enterprise-administrators/opentelemetry-reference).
 
@@ -56,7 +62,7 @@ Import authorized daily aggregates through `wid ai import --consent` with a JSON
 
 ### Data protection and sharing
 
-Local approval rules and new destinations generate reports for review. A Deny rule creates a finding and does not change network configuration. Findings include confidence, evidence, deduplication cooldown and a review history. A review finding does not establish transmission. Passive outbound-volume findings require observed byte counters and remain unavailable with the socket snapshot source. The owner can acknowledge, dismiss, resolve, flag a false positive, and export redacted findings from Data Protection.
+Agent details group open network alerts by rule and explain what each group observed and what to review. An app under the Review policy can generate repeated reminders. A first-seen internet destination is a public address absent from retained history. A Deny rule reports connections against local policy for review. Outbound-limit alerts require measured byte counts and are unavailable from socket snapshots. The details distinguish these alerts from sensitive-data sharing, disclosure of confidential business information, and request usefulness. Data Protection includes a local text check and lets the owner acknowledge, dismiss, resolve, flag a false positive, or export redacted alerts.
 
 Aggregate MCP tools are disabled until the owner grants them to a specific enabled agent. Use `wid network share --agent codex --consent` and reopen its MCP session. Revoke access with `wid network unshare --agent codex`. Stdio reads the key under the same Windows account. Streamable HTTP additionally requires the local owner's authorization header. The tools return counts and coverage without destinations, application names, stored usage payloads or finding details. Agent clients may send even these aggregates to an external service. WID does not add reports to prompts or work records automatically.
 

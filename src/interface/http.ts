@@ -227,8 +227,18 @@ export function createApp(options: {
     setTimeout(() => options.onShutdown?.(), 50);
   });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
-  app.get(['/tasks', '/month', '/agents', '/settings', '/network', '/task/:id'], (_req, res) =>
-    res.sendFile('index.html', { root: resolve(options.webPath) }),
+  app.get(
+    [
+      '/tasks',
+      '/month',
+      '/agents',
+      '/settings',
+      '/network',
+      '/network/:page',
+      '/network/agent/:id',
+      '/task/:id',
+    ],
+    (_req, res) => res.sendFile('index.html', { root: resolve(options.webPath) }),
   );
   app.use(express.static(resolve(options.webPath)));
   app.use(

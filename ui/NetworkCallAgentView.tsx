@@ -2,18 +2,12 @@ import { useEffect, useRef } from 'react';
 import { ArrowLeft, TriangleAlert } from 'lucide-react';
 import type { CallAgentDashboard, CallAgentSummary } from '../src/domain/ai-call-dashboard';
 import type { StoredUsageRecord } from '../src/domain/ai-usage';
-import type { NetworkFinding } from '../src/domain/network-risk';
+import { AgentNetworkFindings } from './AgentNetworkFindings';
 import { CallTotal, formatCallCount } from './NetworkCallCards';
+import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
-import { observationTime } from './NetworkSnapshots';
+import { networkPageHref } from './network-routes';
 import { useNetworkReport } from './useNetworkReport';
-
-const findingLabels = {
-  'policy-deny': 'Denied by policy',
-  'approval-review': 'Approval required',
-  'new-public-destination': 'New public destination',
-  'outbound-threshold': 'Outbound transfer threshold',
-} satisfies Record<NetworkFinding['ruleId'], string>;
 
 export function NetworkCallAgentView({
   agentId,
@@ -35,7 +29,7 @@ export function NetworkCallAgentView({
   }, [agentId]);
   return (
     <section className="space-y-4" aria-labelledby="network-call-agent-heading">
-      <a href="#network" className="btn btn-ghost btn-sm -ml-2">
+      <a href={networkPageHref('overview', days)} className="btn btn-ghost btn-sm -ml-2">
         <ArrowLeft size={16} aria-hidden="true" />
         All AI agents
       </a>
@@ -81,7 +75,12 @@ export function NetworkCallAgentView({
       </div>
       {report.data && (
         <>
-          <AgentNetworkFindings key={`findings-${days}`} report={report.data} timezone={timezone} />
+          <AgentNetworkFindings
+            key={`${agentId}:${days}`}
+            findings={report.data.findings}
+            timezone={timezone}
+          />
+          <NetworkEvidenceCoverage />
           <AgentUsageRecords key={`usage-${days}`} usage={report.data.usage} />
         </>
       )}
@@ -111,7 +110,7 @@ function AgentNetworkIndicators({ agent }: { agent: CallAgentSummary }) {
         <dd className="font-medium tabular-nums">{formatCallCount(agent.socketObservations)}</dd>
       </div>
       <div>
-        <dt className="text-base-content/70">Open network findings</dt>
+        <dt className="text-base-content/70">Open network alerts</dt>
         <dd className="flex items-center gap-1 font-medium tabular-nums">
           {agent.openRisks > 0 && (
             <TriangleAlert size={15} aria-hidden="true" className="text-warning" />
@@ -120,37 +119,6 @@ function AgentNetworkIndicators({ agent }: { agent: CallAgentSummary }) {
         </dd>
       </div>
     </dl>
-  );
-}
-
-function AgentNetworkFindings({
-  report,
-  timezone,
-}: {
-  report: CallAgentDashboard;
-  timezone: string;
-}) {
-  return (
-    <section className="space-y-2" aria-label="Network findings">
-      <p className="text-sm text-base-content/70">
-        These findings apply to network connections observed for this agent.
-      </p>
-      <NetworkReportTable
-        title="Open network findings"
-        columns={[
-          { label: 'Observed', cell: (row) => observationTime(row.observedAt, timezone) },
-          {
-            label: 'Finding',
-            cell: (row) => <p className="font-medium">{findingLabels[row.ruleId]}</p>,
-          },
-          { label: 'Evidence', cell: (row) => row.reason },
-          { label: 'Severity', cell: (row) => <span className="capitalize">{row.severity}</span> },
-        ]}
-        rows={report.findings.filter(({ status }) => status === 'open')}
-        rowKey={(row) => row.id}
-        emptyMessage="No open network findings for this agent in the selected window."
-      />
-    </section>
   );
 }
 

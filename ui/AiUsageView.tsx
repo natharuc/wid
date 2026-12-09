@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { StoredUsageRecord } from '../src/domain/ai-usage';
 import { AiCatalog } from './AiCatalog';
+import { formatCallCount } from './NetworkCallCards';
 import { taskPath } from './navigation';
 import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
 import { observationTime } from './NetworkSnapshots';
@@ -26,29 +27,34 @@ interface AiObservation {
 
 interface AiUsageReport {
   observations: AiObservation[];
+  automaticMetrics: StoredUsageRecord[];
   metrics: StoredUsageRecord[];
   catalogVersion: number;
   snapshotCount: number;
   unattributed: number;
 }
 
-export function AiUsageView({ timezone }: { timezone: string }) {
-  const [days, setDays] = useState<ReportDays>(7);
+export function AiUsageView({
+  timezone,
+  days,
+  onDaysChange,
+}: {
+  timezone: string;
+  days: ReportDays;
+  onDaysChange: (days: ReportDays) => void;
+}) {
   const report = useNetworkReport<AiUsageReport>(`ai?days=${days}`);
 
   return (
     <section className="space-y-4" aria-labelledby="ai-usage-heading">
       <div className="card bg-base-100 border border-base-300">
         <div className="card-body p-4 sm:p-6 gap-3">
-          <h2 className="card-title text-base" id="ai-usage-heading">
-            AI usage
-          </h2>
-          <p className="text-sm text-base-content/70">
-            The current collector classifies socket observations by exact process name. To add
-            reported requests, tokens or costs, pipe authorized aggregate JSON into{' '}
-            <code className="font-mono text-base-content">wid ai import --consent</code>.
-          </p>
-          <NetworkReportWindow value={days} onChange={setDays} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="card-title text-lg" id="ai-usage-heading">
+              AI usage
+            </h2>
+            <NetworkReportWindow value={days} onChange={onDaysChange} />
+          </div>
           {report.loading && (
             <p className="text-sm" role="status">
               Loading AI usage…
@@ -57,12 +63,6 @@ export function AiUsageView({ timezone }: { timezone: string }) {
           {report.failed && (
             <p className="alert alert-warning alert-soft text-sm" role="status">
               Could not refresh AI usage.
-            </p>
-          )}
-          {report.data && (
-            <p className="text-sm text-base-content/70">
-              {report.data.snapshotCount} retained snapshots · {report.data.unattributed}{' '}
-              unclassified socket observations · catalog v{report.data.catalogVersion}
             </p>
           )}
         </div>
@@ -89,6 +89,10 @@ function AiMetricsRetention({ refresh }: { refresh: () => void }) {
         <h3 className="card-title text-base">Imported metrics retention</h3>
         <p className="text-sm text-base-content/70">
           WID retains imported usage records for up to 90 days.
+        </p>
+        <p className="text-sm text-base-content/70">
+          Import authorized request, token or cost records with{' '}
+          <code className="font-mono text-base-content">wid ai import --consent</code>.
         </p>
         {update.error && (
           <p className="alert alert-error alert-soft text-sm" role="alert">
@@ -121,89 +125,130 @@ function AiMetricsRetention({ refresh }: { refresh: () => void }) {
 }
 
 function AiUsageTables({ report, timezone }: { report: AiUsageReport; timezone: string }) {
-  const observations = report.observations;
-  const metrics = report.metrics;
   return (
     <>
-      <NetworkReportTable
-        title="Observed services"
-        columns={[
-          { label: 'Day', cell: (row) => row.day },
-          { label: 'Service', cell: (row) => row.service },
-          { label: 'Application', cell: (row) => row.application },
-          { label: 'Observations', cell: (row) => row.observations },
-          { label: 'Approval', cell: (row) => approvalLabel(row.approval) },
-          {
-            label: 'First observed',
-            cell: (row) => observationTime(row.firstObservedAt, timezone),
-          },
-          { label: 'Last observed', cell: (row) => observationTime(row.lastObservedAt, timezone) },
-          {
-            label: 'Evidence',
-            cell: (row) => (
-              <details className="min-w-28">
-                <summary className="cursor-pointer">{row.confidence} confidence</summary>
-                <p>{row.reason}</p>
-                <p className="text-xs text-base-content/70">
-                  {row.ruleId} · {row.category}
-                </p>
-              </details>
-            ),
-          },
-        ]}
-        rows={observations}
-        rowKey={(row) => JSON.stringify([row.day, row.application, row.service])}
-        emptyMessage="No matching AI services were observed in retained samples for this window."
+      <UsageMetricsTable
+        title="Automatically collected usage"
+        metrics={report.automaticMetrics}
+        emptyMessage="No agent telemetry was received for this period."
       />
-      <NetworkReportTable
-        title="Imported usage metrics"
-        columns={[
-          { label: 'Day', cell: (row) => row.day },
-          { label: 'Service', cell: (row) => row.service },
-          { label: 'Model', cell: (row) => row.model ?? 'Unknown' },
-          { label: 'Requests', cell: (row) => row.requests ?? 'Unknown' },
-          { label: 'Input tokens', cell: (row) => row.inputTokens ?? 'Unknown' },
-          { label: 'Output tokens', cell: (row) => row.outputTokens ?? 'Unknown' },
-          { label: 'Cache tokens', cell: (row) => row.cacheTokens ?? 'Unknown' },
-          {
-            label: 'Cost',
-            cell: (row) =>
-              row.costMinor !== null && row.currency
-                ? `${row.costMinor} minor units · ${row.currency}`
-                : 'Unknown',
-          },
-          {
-            label: 'Source',
-            cell: (row) => (
-              <>
-                <p>{row.source}</p>
-                <p className="text-xs text-base-content/70">{row.definition}</p>
-              </>
-            ),
-          },
-          {
-            label: 'Task',
-            cell: (row) =>
-              row.taskId ? (
-                <a className="link" href={`${taskPath(row.taskId)}?context=`}>
-                  Open task
-                </a>
-              ) : (
-                'Unassigned'
+      <div className="space-y-2">
+        <p className="text-sm text-base-content/70">
+          {report.snapshotCount} retained snapshots · {report.unattributed} unclassified socket
+          observations · catalog v{report.catalogVersion}
+        </p>
+        <NetworkReportTable
+          title="Network observations by AI service"
+          columns={[
+            { label: 'Day', cell: (row) => row.day },
+            { label: 'Service', cell: (row) => row.service },
+            { label: 'Application', cell: (row) => row.application },
+            { label: 'Observations', cell: (row) => row.observations },
+            { label: 'Approval', cell: (row) => approvalLabel(row.approval) },
+            {
+              label: 'First observed',
+              cell: (row) => observationTime(row.firstObservedAt, timezone),
+            },
+            {
+              label: 'Last observed',
+              cell: (row) => observationTime(row.lastObservedAt, timezone),
+            },
+            {
+              label: 'Evidence',
+              cell: (row) => (
+                <details className="min-w-28">
+                  <summary className="cursor-pointer">{row.confidence} confidence</summary>
+                  <p>{row.reason}</p>
+                  <p className="text-xs text-base-content/70">
+                    {row.ruleId} · {row.category}
+                  </p>
+                </details>
               ),
-          },
-        ]}
-        rows={metrics}
-        rowKey={(row) => JSON.stringify([row.source, row.id])}
-        emptyMessage="No usage metrics imported for this window."
+            },
+          ]}
+          rows={report.observations}
+          rowKey={(row) => JSON.stringify([row.day, row.application, row.service])}
+          emptyMessage="No matching AI services were observed in retained samples for this window."
+        />
+      </div>
+      <UsageMetricsTable
+        title="Imported usage metrics"
+        metrics={report.metrics}
+        emptyMessage="No usage metrics were imported for this period."
+        includeTask
       />
     </>
   );
 }
 
+function UsageMetricsTable({
+  title,
+  metrics,
+  emptyMessage,
+  includeTask = false,
+}: {
+  title: string;
+  metrics: readonly StoredUsageRecord[];
+  emptyMessage: string;
+  includeTask?: boolean;
+}) {
+  return (
+    <NetworkReportTable<StoredUsageRecord>
+      title={title}
+      columns={[
+        { label: 'Day', cell: (row) => row.day },
+        { label: 'Service', cell: (row) => row.service },
+        { label: 'Model', cell: (row) => row.model ?? 'Not recorded' },
+        { label: 'Requests', cell: (row) => metricCount(row.requests) },
+        { label: 'Input tokens', cell: (row) => metricCount(row.inputTokens) },
+        { label: 'Output tokens', cell: (row) => metricCount(row.outputTokens) },
+        { label: 'Cache tokens', cell: (row) => metricCount(row.cacheTokens) },
+        {
+          label: 'Cost',
+          cell: (row) =>
+            row.costMinor !== null && row.currency
+              ? `${formatCallCount(row.costMinor)} minor units · ${row.currency}`
+              : 'Not recorded',
+        },
+        {
+          label: 'Source',
+          cell: (row) => (
+            <>
+              <p>{row.source}</p>
+              <p className="text-xs text-base-content/70">{row.definition}</p>
+            </>
+          ),
+        },
+        ...(includeTask
+          ? [
+              {
+                label: 'Task',
+                cell: (row: StoredUsageRecord) =>
+                  row.taskId ? (
+                    <a className="link" href={`${taskPath(row.taskId)}?context=`}>
+                      Open task
+                    </a>
+                  ) : (
+                    'Unassigned'
+                  ),
+              },
+            ]
+          : []),
+      ]}
+      rows={metrics}
+      rowKey={(row) => JSON.stringify([row.source, row.id])}
+      emptyMessage={emptyMessage}
+    />
+  );
+}
+
+function metricCount(value: string | null) {
+  return value === null ? 'Not recorded' : formatCallCount(value);
+}
+
 function approvalLabel(approval?: Approval) {
   if (approval === 'allow') return 'Allowed';
   if (approval === 'review') return 'Review';
-  if (approval === 'deny') return 'Denied by policy';
+  if (approval === 'deny') return 'Flagged by Deny rule';
   return 'Unknown';
 }

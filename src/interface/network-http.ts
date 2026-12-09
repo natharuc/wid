@@ -12,6 +12,7 @@ import {
 } from '../domain/network-snapshot.js';
 import { summarizeNetwork } from '../domain/network-summary.js';
 import { summarizeNetworkOverview } from '../domain/network-overview.js';
+import { summarizeMachineTraffic } from '../domain/machine-network-traffic.js';
 import { localDay } from '../domain/time.js';
 import { NetworkRiskError, type NetworkRisk } from '../application/network-risk.js';
 import { approvalDecision, maximumRiskFindings } from '../domain/network-risk.js';
@@ -164,6 +165,11 @@ export function networkRouter(options: NetworkHttpOptions) {
     const zone = await timezone();
     res.json(summarizeNetwork(await snapshotsFor(days, zone), zone, days, application));
   });
+  router.get('/traffic', async (req, res) => {
+    const days = reportDays.parse(req.query.days);
+    const [zone, snapshots] = await Promise.all([timezone(), network.list(networkSnapshotLimit)]);
+    res.json(summarizeMachineTraffic(snapshots, zone, days));
+  });
   async function overviewEvidence(days: number, zone: string, automaticWindow = days) {
     const { firstDay, lastDay } = reportWindow(days, zone);
     const isInWindow = (day: string) => day >= firstDay && day <= lastDay;
@@ -241,11 +247,15 @@ export function networkRouter(options: NetworkHttpOptions) {
     router.get('/ai', async (req, res) => {
       const days = reportDays.parse(req.query.days);
       const zone = await timezone();
-      const policy = await risk?.policy();
+      const [policy, snapshots, automaticMetrics] = await Promise.all([
+        risk?.policy(),
+        snapshotsFor(days, zone),
+        options.automaticUsage?.(days, zone) ?? [],
+      ]);
       const decide = policy
         ? (application: string, service: string) => approvalDecision(policy, application, service)
         : undefined;
-      res.json(await ai.report(await snapshotsFor(days, zone), days, zone, decide));
+      res.json({ ...(await ai.report(snapshots, days, zone, decide)), automaticMetrics });
     });
     router.post('/metrics', async (req, res) =>
       res.json(await ai.importUsage(req.body, await timezone())),
@@ -277,7 +287,15 @@ export function networkRouter(options: NetworkHttpOptions) {
         .max(maximumRiskFindings)
         .default(100)
         .parse(req.query.limit);
-      res.json({ findings: await risk.findings(limit) });
+      if (req.query.days === undefined) return res.json({ findings: await risk.findings(limit) });
+      const days = reportDays.parse(req.query.days);
+      const zone = await timezone();
+      const { firstDay, lastDay } = reportWindow(days, zone);
+      const findings = (await risk.findings()).filter(({ observedAt }) => {
+        const day = localDay(observedAt, zone);
+        return day >= firstDay && day <= lastDay;
+      });
+      res.json({ findings: findings.slice(0, limit) });
     });
     router.post('/findings/:id', async (req, res) =>
       res.json(await risk.review(z.uuid().parse(req.params.id), req.body)),

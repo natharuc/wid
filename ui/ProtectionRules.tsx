@@ -80,7 +80,7 @@ export function ProtectionRules() {
                   }
                 />
                 <span className="label whitespace-normal">
-                  Requires a collector with transfer counters.
+                  Requires per-application transfer counters.
                 </span>
               </label>
             </div>

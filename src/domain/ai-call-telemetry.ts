@@ -9,13 +9,13 @@ export const telemetrySources = {
     application: 'codex',
     service: 'Codex',
     source: 'Codex local telemetry',
-    definition: 'HTTP API attempts and WebSocket requests reported by Codex',
+    definition: 'HTTP API attempts, WebSocket requests and per-turn token usage reported by Codex',
   },
   gemini: {
     application: 'gemini-cli',
     service: 'Gemini CLI',
     source: 'Gemini CLI local telemetry',
-    definition: 'Generation requests reported by Gemini CLI',
+    definition: 'Generation requests and token usage reported by Gemini CLI',
   },
 } as const;
 
@@ -30,6 +30,7 @@ const point = z.object({
   asInt: unsignedInteger.optional(),
   asDouble: unsignedInteger.optional(),
   count: unsignedInteger.optional(),
+  sum: unsignedInteger.optional(),
   attributes,
   flags: z.number().int().optional(),
 });
@@ -63,8 +64,11 @@ const metricName = z.object({ name: z.string() });
 const histogram = z.object({ histogram: aggregation });
 const counter = z.object({ sum: aggregation.extend({ isMonotonic: z.literal(true) }) });
 
-export interface RequestCounterPoint {
+export type TelemetryMetric = 'requests' | 'inputTokens' | 'outputTokens' | 'cacheTokens';
+
+interface TelemetryPoint {
   key: string;
+  metric: TelemetryMetric;
   observedAt: bigint;
   startedAt: bigint;
   count: bigint;
@@ -75,37 +79,65 @@ function orderedAttributes(input: z.infer<typeof attributes>) {
   return [...input].sort((left, right) => left.key.localeCompare(right.key));
 }
 
-function requestAggregation(agent: TelemetryAgent, name: string, metric: unknown, scope?: string) {
-  if (agent === 'gemini' && name === 'gen_ai.client.operation.duration')
-    return histogram.safeParse(metric).data?.histogram;
-  if (
-    agent === 'codex' &&
-    scope === 'codex' &&
-    (name === 'codex.api_request' || name === 'codex.websocket.request')
-  )
-    return counter.safeParse(metric).data?.sum;
-  return undefined;
+function usageSeries(agent: TelemetryAgent, name: string, metric: unknown, scope?: string) {
+  if (agent === 'codex') {
+    if (scope !== 'codex') return undefined;
+    if (name === 'codex.api_request' || name === 'codex.websocket.request')
+      return { aggregation: counter.safeParse(metric).data?.sum, reading: 'requests' } as const;
+    if (name === 'codex.turn.token_usage')
+      return {
+        aggregation: histogram.safeParse(metric).data?.histogram,
+        reading: 'codexTokens',
+      } as const;
+  }
+  if (agent === 'gemini') {
+    if (name === 'gen_ai.client.operation.duration')
+      return {
+        aggregation: histogram.safeParse(metric).data?.histogram,
+        reading: 'generationRequests',
+      } as const;
+    if (name === 'gemini_cli.token.usage')
+      return { aggregation: counter.safeParse(metric).data?.sum, reading: 'geminiTokens' } as const;
+  }
 }
 
-export function readRequestCounterPoints(agent: TelemetryAgent, body: unknown) {
+function readPointValue(
+  sample: z.infer<typeof point>,
+  reading: NonNullable<ReturnType<typeof usageSeries>>['reading'],
+): { metric: TelemetryMetric; count: bigint | undefined } | undefined {
+  const counterValue = sample.asInt ?? sample.asDouble;
+  if (reading === 'requests') return { metric: 'requests', count: counterValue };
+  if (reading === 'generationRequests') return { metric: 'requests', count: sample.count };
+
+  const codex = reading === 'codexTokens';
+  const key = codex ? 'token_type' : 'type';
+  const tokenType = sample.attributes.find((attribute) => attribute.key === key)?.value.stringValue;
+  const count = codex ? sample.sum : counterValue;
+  if (tokenType === 'input') return { metric: 'inputTokens', count };
+  if (tokenType === 'output') return { metric: 'outputTokens', count };
+  if (tokenType === (codex ? 'cached_input' : 'cache')) return { metric: 'cacheTokens', count };
+}
+
+export function readTelemetryPoints(agent: TelemetryAgent, body: unknown) {
   const { resourceMetrics } = metricsRequest.parse(body);
-  const points: RequestCounterPoint[] = [];
+  const points: TelemetryPoint[] = [];
   for (const { resource, scopeMetrics } of resourceMetrics) {
     for (const { scope, metrics } of scopeMetrics) {
       for (const metric of metrics) {
         const name = metricName.safeParse(metric).data?.name;
         if (!name) continue;
-        const series = requestAggregation(agent, name, metric, scope?.name);
-        if (!series) continue;
+        const series = usageSeries(agent, name, metric, scope?.name);
+        if (!series?.aggregation) continue;
         const cumulative =
-          series.aggregationTemporality === 2 ||
-          series.aggregationTemporality === 'AGGREGATION_TEMPORALITY_CUMULATIVE';
-        for (const item of series.dataPoints) {
+          series.aggregation.aggregationTemporality === 2 ||
+          series.aggregation.aggregationTemporality === 'AGGREGATION_TEMPORALITY_CUMULATIVE';
+        for (const item of series.aggregation.dataPoints) {
           const sample = point.safeParse(item).data;
           if (!sample || sample.flags === 1) continue;
           const { startTimeUnixNano: startedAt, timeUnixNano: observedAt } = sample;
-          const count = agent === 'gemini' ? sample.count : (sample.asInt ?? sample.asDouble);
-          if (count === undefined || startedAt >= observedAt || startedAt === 0n) continue;
+          const measured = readPointValue(sample, series.reading);
+          if (measured?.count === undefined || startedAt >= observedAt || startedAt === 0n)
+            continue;
           const identity = [
             agent,
             name,
@@ -114,7 +146,14 @@ export function readRequestCounterPoints(agent: TelemetryAgent, body: unknown) {
             startedAt.toString(),
           ];
           const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-          points.push({ key, observedAt, startedAt, count, cumulative });
+          points.push({
+            key,
+            metric: measured.metric,
+            observedAt,
+            startedAt,
+            count: measured.count,
+            cumulative,
+          });
         }
       }
     }

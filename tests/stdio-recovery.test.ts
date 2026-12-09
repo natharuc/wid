@@ -14,6 +14,8 @@ import {
   getDefaultEnvironment,
 } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
+import { NetworkFiles } from '../src/infrastructure/network-files.js';
+import { defaultNetworkSettings } from '../src/domain/network-snapshot.js';
 import { instanceId, setDesiredState } from '../src/runtime.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -141,6 +143,11 @@ async function session() {
   backendDirectories.add(directory);
   let connected: Awaited<ReturnType<typeof connect>>;
   try {
+    if (process.platform === 'win32') {
+      const network = new NetworkFiles(directory);
+      await network.provisionAccessKey();
+      await network.saveSettings(defaultNetworkSettings);
+    }
     connected = await connect(directory);
   } catch (error) {
     await stopBackend(url, directory);

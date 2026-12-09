@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { localDay } from '../domain/time.js';
 import {
-  readRequestCounterPoints,
+  readTelemetryPoints,
   telemetryAgents,
   telemetrySources,
   type TelemetryAgent,
@@ -16,10 +16,18 @@ const maxCursors = 20_000;
 const maximumDelayMs = 24 * 60 * 60 * 1000;
 const nanosPerMillisecond = 1_000_000n;
 
+const dailyTotals = z.object({
+  requests: decimal.optional(),
+  inputTokens: decimal.optional(),
+  outputTokens: decimal.optional(),
+  cacheTokens: decimal.optional(),
+  updatedAt: z.iso.datetime(),
+});
+
 export const callTelemetryState = z.object({
   version: z.literal(1),
   cursors: z.record(cursorKey, z.object({ at: decimal, count: decimal })),
-  totals: z.record(dayKey, z.object({ requests: decimal, updatedAt: z.iso.datetime() })),
+  totals: z.record(dayKey, dailyTotals),
 });
 export type CallTelemetryState = z.infer<typeof callTelemetryState>;
 
@@ -37,7 +45,7 @@ export class AiCallTelemetry {
   ) {}
 
   ingest(agent: TelemetryAgent, body: unknown, timezone: string, sinceMs: number) {
-    const candidates = readRequestCounterPoints(agent, body);
+    const candidates = readTelemetryPoints(agent, body);
     return this.serialize(async () => {
       const now = this.now();
       const earliest = BigInt(now.getTime() - maximumDelayMs) * nanosPerMillisecond;
@@ -86,7 +94,8 @@ export class AiCallTelemetry {
         );
         const key = `${day}:${agent}`;
         totals[key] = {
-          requests: (BigInt(totals[key]?.requests ?? '0') + count).toString(),
+          ...totals[key],
+          [point.metric]: (BigInt(totals[key]?.[point.metric] ?? '0') + count).toString(),
           updatedAt: now.toISOString(),
         };
       }
@@ -110,11 +119,11 @@ export class AiCallTelemetry {
             service,
             source,
             definition,
-            requests: total.requests,
+            requests: total.requests ?? null,
             recordedAt: total.updatedAt,
-            inputTokens: null,
-            outputTokens: null,
-            cacheTokens: null,
+            inputTokens: total.inputTokens ?? null,
+            outputTokens: total.outputTokens ?? null,
+            cacheTokens: total.cacheTokens ?? null,
             costMinor: null,
             currency: null,
           },

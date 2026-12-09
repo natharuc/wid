@@ -88,7 +88,7 @@ npm install -g github:natharuc/wid
 
 ## Network snapshots and local text checks
 
-On Windows, WID starts local collection for recognized agents when the service starts for the first time. **Network** shows their recorded call totals and open findings. Select an agent for its usage and findings. **Network settings** contains pause, resume and disable controls. The CLI also supports an explicit application scope:
+On Windows, WID starts local collection for recognized agents when the service starts for the first time. **Network** shows agent calls and alerts and links to dedicated usage, traffic and protection pages. Select an agent to open a link such as `/network/codex`. **Traffic** shows measured per-adapter upload and download totals and peaks. **Network settings** contains pause, resume and disable controls. The CLI also supports an explicit application scope:
 
 ```sh
 wid network status

@@ -6,6 +6,7 @@ import {
   networkConsentSchema,
   networkRowLimit,
 } from '../domain/network-snapshot.js';
+import { collectPhysicalAdapterCounters } from './windows-machine-network-counters.js';
 
 const maxProcesses = 128;
 const snapshotTimeoutMs = 12_000;
@@ -251,11 +252,31 @@ export class WindowsNetworkCollector {
   async collect(processNames: readonly string[], signal?: AbortSignal) {
     if (!this.available)
       throw new Error('Windows network snapshots are unavailable on this platform.');
-    const scope = networkConsentSchema.shape.applications.safeParse(processNames);
-    if (!scope.success) {
-      throw new Error('Specify 1 to 24 exact Windows executable names without paths or wildcards.');
+    if (processNames.length === 0) {
+      const counters = await collectPhysicalAdapterCounters(signal);
+      if (!counters)
+        throw new Error('Windows could not provide physical-adapter counter metadata.');
+      return {
+        observedAt: counters.adapterCountersAt ?? new Date().toISOString(),
+        rows: [],
+        truncated: false,
+        attributionSkipped: 0,
+        ...counters,
+      };
     }
-    const names = scope.data;
+    const scope = networkConsentSchema.shape.applications.safeParse(processNames);
+    if (!scope.success)
+      throw new Error(
+        'Specify up to 24 exact Windows executable names without paths or wildcards.',
+      );
+    const [snapshot, counters] = await Promise.all([
+      this.collectSockets(scope.data, signal),
+      this.processIds ? undefined : collectPhysicalAdapterCounters(signal),
+    ]);
+    return { ...snapshot, ...counters };
+  }
+
+  private async collectSockets(names: readonly string[], signal?: AbortSignal) {
     const encoded = Buffer.from(snapshotScript(names, this.processIds), 'utf16le').toString(
       'base64',
     );

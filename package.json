@@ -1,6 +1,6 @@
 {
   "name": "@natharuc/wid",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "What I did? Local work journal and MCP server for coding agents.",
   "type": "module",
   "bin": {

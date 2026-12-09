@@ -1,5 +1,6 @@
 import { ArrowUpRight, TriangleAlert } from 'lucide-react';
 import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
+import { networkAgentHref } from './network-routes';
 import type { ReportDays } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 
@@ -15,10 +16,6 @@ const callCollectionLabels = {
 
 export function formatCallCount(count: string | number) {
   return numberFormat.format(typeof count === 'string' ? BigInt(count) : count);
-}
-
-export function networkCallAgentHash(id: string, days: ReportDays) {
-  return `#agent/${encodeURIComponent(id)}?days=${days}`;
 }
 
 export function NetworkCallCards({ days, revision }: { days: ReportDays; revision: string }) {
@@ -54,7 +51,7 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
           {report.data.agents.map((agent) => (
             <li key={agent.id}>
               <a
-                href={networkCallAgentHash(agent.id, days)}
+                href={networkAgentHref(agent.id, days)}
                 className="card h-full rounded-box border border-base-300 bg-base-100 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
               >
                 <div className="card-body gap-3 p-4">
@@ -64,8 +61,8 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
                       {agent.openRisks > 0 && (
                         <span className="badge badge-warning badge-soft badge-sm w-fit gap-1">
                           <TriangleAlert size={13} aria-hidden="true" />
-                          {formatCallCount(agent.openRisks)} open{' '}
-                          {agent.openRisks === 1 ? 'risk' : 'risks'}
+                          {formatCallCount(agent.openRisks)} open network{' '}
+                          {agent.openRisks === 1 ? 'alert' : 'alerts'}
                         </span>
                       )}
                     </div>

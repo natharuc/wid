@@ -38,6 +38,24 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const client = new Client({ name: 'wid-test', version: '1.0.0' });
   try {
+    const pages = await Promise.all(
+      [
+        '/network',
+        '/network/codex?days=7',
+        '/network/ai-usage',
+        '/network/connections',
+        '/network/traffic',
+        '/network/data-protection',
+        '/network/alerts',
+        '/network/policy',
+        '/network/text-check',
+        '/network/agent/policy',
+      ].map((path) => fetch(`${url}${path}`)),
+    );
+    for (const page of pages) {
+      assert.equal(page.status, 200);
+      assert.equal(await page.text(), '<!doctype html><title>WID test shell</title>');
+    }
     assert.equal(
       (
         await fetch(`${url}/api/tasks`, {

@@ -46,6 +46,7 @@ export class NetworkSnapshots {
   private settings = defaultNetworkSettings;
   private initialized = false;
   private recordingSinceMs = Date.now();
+  private trafficSessionId = randomUUID();
   private readonly applicationApprovalTimes = new Map<string, number>();
   private lastError: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -63,6 +64,7 @@ export class NetworkSnapshots {
 
   start() {
     if (!this.collector.available || this.timer) return;
+    this.trafficSessionId = randomUUID();
     this.timer = setInterval(() => this.sample(), networkSnapshotIntervalMs);
     this.timer.unref();
     this.sample();
@@ -242,7 +244,6 @@ export class NetworkSnapshots {
         if (applications.length > this.settings.applications.length)
           await this.save({ ...this.settings, applications });
       }
-      if (!this.settings.applications.length) return undefined;
       this.abort = new AbortController();
       return { signal: this.abort.signal, applications: this.settings.applications };
     });
@@ -263,6 +264,9 @@ export class NetworkSnapshots {
           source: 'windows-socket-snapshot',
           id: randomUUID(),
           recordedAt: new Date().toISOString(),
+          ...(collection.adapterCounters?.length
+            ? { trafficSessionId: this.trafficSessionId }
+            : {}),
         };
         await this.store.append(snapshot, this.settings.retentionDays);
         this.lastError = null;
@@ -285,6 +289,7 @@ export class NetworkSnapshots {
     const now = Date.now();
     if (settings.state !== this.settings.state) {
       this.recordingSinceMs = now;
+      this.trafficSessionId = randomUUID();
       this.applicationApprovalTimes.clear();
     } else {
       for (const application of settings.applications) {

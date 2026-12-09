@@ -9,7 +9,7 @@ import {
   type StoredCatalog,
   type StoredUsageRecord,
 } from '../domain/ai-usage.js';
-import { localDay } from '../domain/time.js';
+import { localDay, reportWindow } from '../domain/time.js';
 import type { NetworkSnapshot } from '../domain/network-snapshot.js';
 
 export interface AiReportStore {
@@ -21,12 +21,7 @@ export interface AiReportStore {
 
 export class AiReportConflict extends Error {}
 
-export function reportWindow(days: number, timezone: string, now = new Date()) {
-  const lastDay = localDay(now.toISOString(), timezone);
-  const start = new Date(`${lastDay}T12:00:00Z`);
-  start.setUTCDate(start.getUTCDate() - days + 1);
-  return { firstDay: start.toISOString().slice(0, 10), lastDay };
-}
+export { reportWindow } from '../domain/time.js';
 
 export class AiReports {
   private queue: Promise<unknown> = Promise.resolve();

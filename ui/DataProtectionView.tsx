@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { Download } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download } from 'lucide-react';
 import type { NetworkFinding } from '../src/domain/network-risk';
 import { LocalProtectionCheck } from './LocalProtectionCheck';
-import { NetworkReportTable } from './NetworkReportTable';
+import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
+import { networkFindingCopy } from './network-finding-copy';
+import { networkPageHref } from './network-routes';
+import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { ProtectionRules } from './ProtectionRules';
 import { useNetworkReport } from './useNetworkReport';
@@ -17,23 +20,96 @@ const reviewLabels = {
 } satisfies Record<NetworkFinding['status'], string>;
 
 type ReviewStatus = keyof typeof reviewLabels;
+type ProtectionPage = 'protection' | 'alerts' | 'policy' | 'check';
 
-export function DataProtectionView({ timezone }: { timezone: string }) {
+const protectionDestinations = [
+  {
+    page: 'alerts',
+    label: 'Network alerts',
+    description: 'Review connection alerts and their supporting observations.',
+  },
+  {
+    page: 'check',
+    label: 'Check before sharing',
+    description: 'Check selected text or a file for sensitive data patterns.',
+  },
+  {
+    page: 'policy',
+    label: 'Review policy',
+    description: 'Set which applications and services WID flags for review.',
+  },
+] as const;
+
+export function DataProtectionView({
+  timezone,
+  page = 'protection',
+  days,
+  onDaysChange,
+}: {
+  timezone: string;
+  page?: ProtectionPage;
+  days: ReportDays;
+  onDaysChange: (days: ReportDays) => void;
+}) {
+  if (page === 'protection') return <ProtectionNavigation days={days} />;
+
+  return (
+    <div className="space-y-4">
+      <a href={networkPageHref('protection', days)} className="btn btn-ghost btn-sm -ml-2">
+        <ArrowLeft size={16} aria-hidden="true" />
+        Data protection
+      </a>
+      {page === 'alerts' && (
+        <ProtectionFindings timezone={timezone} days={days} onDaysChange={onDaysChange} />
+      )}
+      {page === 'policy' && <ProtectionRules />}
+      {page === 'check' && <LocalProtectionCheck />}
+    </div>
+  );
+}
+
+function ProtectionNavigation({ days }: { days: ReportDays }) {
   return (
     <section className="space-y-4" aria-labelledby="data-protection-heading">
       <h2 className="text-xl font-semibold" id="data-protection-heading">
         Data protection
       </h2>
-      <LocalProtectionCheck />
-      <ProtectionFindings timezone={timezone} />
-      <ProtectionRules />
+      <ul className="grid gap-3 md:grid-cols-3" aria-label="Data protection tools">
+        {protectionDestinations.map(({ page, label, description }) => (
+          <li key={page}>
+            <a
+              href={networkPageHref(page, days)}
+              className="card h-full border border-base-300 bg-base-100 hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              <div className="card-body gap-2 p-4 sm:p-6">
+                <h3 className="card-title justify-between text-base">
+                  {label}
+                  <ArrowRight size={16} aria-hidden="true" className="shrink-0" />
+                </h3>
+                <p className="text-sm text-base-content/70">{description}</p>
+              </div>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <NetworkEvidenceCoverage showTextCheckLink={false} />
     </section>
   );
 }
 
-function ProtectionFindings({ timezone }: { timezone: string }) {
+function ProtectionFindings({
+  timezone,
+  days,
+  onDaysChange,
+}: {
+  timezone: string;
+  days: ReportDays;
+  onDaysChange: (days: ReportDays) => void;
+}) {
   const [status, setStatus] = useState<ReviewStatus | ''>('');
-  const report = useNetworkReport<{ findings: NetworkFinding[] }>('findings?limit=256');
+  const report = useNetworkReport<{ findings: NetworkFinding[] }>(
+    `findings?limit=256&days=${days}`,
+  );
   const update = useNetworkWrite();
   const findings = report.data?.findings ?? [];
   const visible = status ? findings.filter((finding) => finding.status === status) : findings;
@@ -45,12 +121,17 @@ function ProtectionFindings({ timezone }: { timezone: string }) {
   }
 
   return (
-    <section className="space-y-3">
+    <section className="space-y-3" aria-labelledby="network-alerts-heading">
+      <h2 className="text-xl font-semibold" id="network-alerts-heading">
+        Network alerts
+      </h2>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-sm text-base-content/70">
-          Metadata findings flag observations for review. Exposure remains unverified.
+          Alerts flag network connections and local policy decisions. Identifying shared data
+          requires evidence of its contents.
         </p>
         <div className="flex flex-wrap items-end gap-2">
+          <NetworkReportWindow value={days} onChange={onDaysChange} />
           <label className="fieldset">
             <span className="fieldset-legend">Review state</span>
             <select
@@ -73,18 +154,18 @@ function ProtectionFindings({ timezone }: { timezone: string }) {
             onClick={() => void update.exportFindings()}
           >
             <Download size={16} aria-hidden="true" />
-            Export findings
+            Export alerts
           </button>
         </div>
       </div>
       {report.loading && (
         <p className="text-sm" role="status">
-          Loading metadata findings…
+          Loading network alerts…
         </p>
       )}
       {report.failed && (
         <p className="alert alert-warning alert-soft text-sm" role="status">
-          Could not refresh metadata findings.
+          Could not refresh network alerts.
         </p>
       )}
       {update.error && (
@@ -95,7 +176,7 @@ function ProtectionFindings({ timezone }: { timezone: string }) {
       {report.data && (
         <NetworkReportTable
           key={status}
-          title="Metadata findings"
+          title="Alert history"
           columns={[
             { label: 'Observed', cell: (finding) => observationTime(finding.observedAt, timezone) },
             {
@@ -107,6 +188,17 @@ function ProtectionFindings({ timezone }: { timezone: string }) {
                     {finding.service ?? 'Unknown service'}
                   </p>
                 </>
+              ),
+            },
+            {
+              label: 'Alert',
+              cell: (finding) => (
+                <div className="min-w-48 space-y-1">
+                  <p className="font-medium">{networkFindingCopy[finding.ruleId].label}</p>
+                  <p className="text-sm text-base-content/70">
+                    {networkFindingCopy[finding.ruleId].description}
+                  </p>
+                </div>
               ),
             },
             {
@@ -132,7 +224,7 @@ function ProtectionFindings({ timezone }: { timezone: string }) {
           ]}
           rows={visible}
           rowKey={(finding) => finding.id}
-          emptyMessage="No findings in this review state."
+          emptyMessage="No alerts in this review state."
         />
       )}
     </section>
@@ -151,6 +243,7 @@ function FindingDetails({
   review: (id: string, status: ReviewStatus) => Promise<boolean>;
 }) {
   const [target, setTarget] = useState<ReviewStatus | ''>('');
+  const explanation = networkFindingCopy[finding.ruleId];
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (target && (await review(finding.id, target))) setTarget('');
@@ -160,6 +253,7 @@ function FindingDetails({
     <details className="min-w-28">
       <summary className="cursor-pointer">Details</summary>
       <div className="space-y-3 py-2 text-sm">
+        <p>{explanation.review}</p>
         <p>{finding.reason}</p>
         <dl className="space-y-1">
           <div>
@@ -194,6 +288,12 @@ function FindingDetails({
             <div>
               <dt className="inline font-medium">Outbound bytes: </dt>
               <dd className="inline">{finding.outboundBytes}</dd>
+            </div>
+          )}
+          {finding.outboundThresholdBytes !== undefined && (
+            <div className="flex flex-wrap gap-x-1">
+              <dt className="font-medium">Configured limit</dt>
+              <dd>{finding.outboundThresholdBytes} bytes</dd>
             </div>
           )}
         </dl>

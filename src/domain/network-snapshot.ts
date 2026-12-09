@@ -5,6 +5,7 @@ export const networkSnapshotIntervalMs = 60_000;
 export const networkSnapshotLimit = 240;
 export const networkRowLimit = 250;
 export const networkSnapshotPageLimit = 20;
+export const networkPhysicalAdapterLimit = 16;
 
 export const networkApplicationNameSchema = z
   .string()
@@ -74,12 +75,43 @@ const observation = z.discriminatedUnion('protocol', [
     .strict(),
 ]);
 
+const adapterByteCount = z
+  .string()
+  .regex(/^(0|[1-9]\d{0,19})$/, 'Use an unsigned decimal byte count.')
+  .refine(
+    (value) => value.length < 20 || value <= '18446744073709551615',
+    'Byte count exceeds 64 bits.',
+  );
+
+const physicalAdapterCounter = z
+  .object({
+    id: z.string().regex(/^[a-f0-9]{64}$/),
+    label: z.string().regex(/^Physical adapter \d{1,10}$/),
+    receivedBytes: adapterByteCount,
+    sentBytes: adapterByteCount,
+  })
+  .strict();
+
+export type PhysicalAdapterCounter = z.infer<typeof physicalAdapterCounter>;
+
 export const networkCollectionSchema = z
   .object({
     observedAt: z.iso.datetime({ offset: true }).transform((time) => new Date(time).toISOString()),
     rows: z.array(observation).max(networkRowLimit),
     truncated: z.boolean(),
     attributionSkipped: z.number().int().min(0).max(1_000_000),
+    adapterCountersAt: z.iso
+      .datetime({ offset: true })
+      .transform((time) => new Date(time).toISOString())
+      .optional(),
+    adapterCounters: z
+      .array(physicalAdapterCounter)
+      .max(networkPhysicalAdapterLimit)
+      .refine(
+        (counters) => new Set(counters.map(({ id }) => id)).size === counters.length,
+        'Each physical adapter requires a unique identifier.',
+      )
+      .optional(),
   })
   .strict();
 
@@ -88,6 +120,7 @@ export const networkSnapshotSchema = networkCollectionSchema.extend({
   source: z.literal('windows-socket-snapshot'),
   id: z.uuid(),
   recordedAt: z.iso.datetime(),
+  trafficSessionId: z.uuid().optional(),
 });
 
 export type NetworkSnapshot = z.infer<typeof networkSnapshotSchema>;

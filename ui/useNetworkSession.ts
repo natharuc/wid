@@ -10,7 +10,7 @@ import {
   type NetworkStatus,
 } from './network-api';
 
-export function useNetworkSession(initialStatus: NetworkStatus) {
+export function useNetworkSession(initialStatus: NetworkStatus, includeSnapshots = true) {
   const [status, setStatus] = useState(initialStatus);
   const [snapshots, setSnapshots] = useState<NetworkSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -20,22 +20,25 @@ export function useNetworkSession(initialStatus: NetworkStatus) {
   const currentRead = useRef<AbortController | null>(null);
   const currentAction = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (signal: AbortSignal) => {
-    try {
-      const [nextStatus, nextSnapshots] = await Promise.all([
-        networkStatus(signal),
-        networkSnapshots(signal),
-      ]);
-      if (signal.aborted) return;
-      setStatus(nextStatus);
-      setSnapshots(nextSnapshots);
-      setRefreshError('');
-    } catch {
-      if (!signal.aborted) setRefreshError('Could not refresh network observations.');
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      try {
+        const [nextStatus, nextSnapshots] = await Promise.all([
+          networkStatus(signal),
+          includeSnapshots ? networkSnapshots(signal) : [],
+        ]);
+        if (signal.aborted) return;
+        setStatus(nextStatus);
+        setSnapshots(nextSnapshots);
+        setRefreshError('');
+      } catch {
+        if (!signal.aborted) setRefreshError('Could not refresh network observations.');
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    },
+    [includeSnapshots],
+  );
 
   const refresh = useCallback(async () => {
     if (currentAction.current || currentRead.current) return;

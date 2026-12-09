@@ -15,3 +15,10 @@ export function isCalendarDay(value: string): boolean {
     new Date(value).toISOString().slice(0, 10) === value
   );
 }
+
+export function reportWindow(days: number, timezone: string, now = new Date()) {
+  const lastDay = localDay(now.toISOString(), timezone);
+  const start = new Date(`${lastDay}T12:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  return { firstDay: start.toISOString().slice(0, 10), lastDay };
+}

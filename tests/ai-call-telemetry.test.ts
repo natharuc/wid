@@ -7,7 +7,11 @@ import test from 'node:test';
 import express from 'express';
 import { parse as parseToml } from 'smol-toml';
 import { parse } from 'jsonc-parser';
-import { AiCallTelemetry, type CallTelemetryState } from '../src/application/ai-call-telemetry.js';
+import {
+  AiCallTelemetry,
+  callTelemetryState,
+  type CallTelemetryState,
+} from '../src/application/ai-call-telemetry.js';
 import { aiCallTelemetryRouter } from '../src/interface/ai-call-telemetry-http.js';
 import {
   telemetryKey,
@@ -63,8 +67,8 @@ function gemini(count: string, end: string, name = 'gen_ai.client.operation.dura
   };
 }
 
-function fixture() {
-  let state: CallTelemetryState = { version: 1, cursors: {}, totals: {} };
+function fixture(initial: CallTelemetryState = { version: 1, cursors: {}, totals: {} }) {
+  let state = initial;
   const telemetry = new AiCallTelemetry(
     {
       async read() {
@@ -131,6 +135,105 @@ test('native totals count Codex attempts and reported Gemini operations once acr
     ['14'],
   );
   assert.doesNotMatch(JSON.stringify(state()), /synthetic-private|proof-never-stored/);
+});
+
+test('Codex token histograms use sums and add to existing daily request records', async () => {
+  const existing = callTelemetryState.parse({
+    version: 1,
+    cursors: {},
+    totals: { '2026-12-09:codex': { requests: '7', updatedAt: at('03:03:00') } },
+  });
+  const { telemetry, state } = fixture(existing);
+  const points = [
+    { type: 'input', sum: 1_200 },
+    { type: 'output', sum: 42 },
+    { type: 'cached_input', sum: 0 },
+    { type: 'total', sum: 1_242 },
+    { type: 'reasoning_output', sum: 11 },
+  ].map(({ type, sum }) => ({
+    startTimeUnixNano: nanos(at('03:04:00')),
+    timeUnixNano: nanos(at('03:05:00')),
+    count: '3',
+    sum,
+    attributes: [attribute('token_type', type)],
+  }));
+  const batch = counters([
+    {
+      name: 'codex.turn.token_usage',
+      histogram: { aggregationTemporality: 1, dataPoints: points },
+    },
+  ]);
+  const captureStart = Date.parse(at('03:00:00'));
+  await telemetry.ingest('codex', batch, zone, captureStart);
+  await telemetry.ingest('codex', batch, zone, captureStart);
+  assert.deepEqual(callTelemetryState.parse(state()).totals['2026-12-09:codex'], {
+    requests: '7',
+    inputTokens: '1200',
+    outputTokens: '42',
+    cacheTokens: '0',
+    updatedAt: clock.toISOString(),
+  });
+  const [usage] = await telemetry.usage(1, zone);
+  assert.equal(usage.cacheTokens, '0');
+  assert.equal(usage.costMinor, null);
+  assert.doesNotMatch(JSON.stringify(state()), /token_type|synthetic-private/);
+});
+
+test('Gemini token-only reports preserve unknown requests and deduplicate cumulative totals', async () => {
+  const { telemetry, state } = fixture();
+  const metric = (end: string, count: string) =>
+    counters(
+      [
+        {
+          name: 'gemini_cli.token.usage',
+          sum: {
+            isMonotonic: true,
+            aggregationTemporality: 2,
+            dataPoints: [
+              {
+                startTimeUnixNano: nanos(at('03:04:00')),
+                timeUnixNano: nanos(at(end)),
+                asInt: count,
+                attributes: [attribute('model', 'synthetic-model'), attribute('type', 'input')],
+              },
+              {
+                startTimeUnixNano: nanos(at('03:04:00')),
+                timeUnixNano: nanos(at(end)),
+                asInt: '25',
+                attributes: [attribute('model', 'synthetic-model'), attribute('type', 'cache')],
+              },
+            ],
+          },
+        },
+        {
+          name: 'gen_ai.client.token.usage',
+          histogram: {
+            aggregationTemporality: 2,
+            dataPoints: [
+              {
+                startTimeUnixNano: nanos(at('03:04:00')),
+                timeUnixNano: nanos(at(end)),
+                count: '2',
+                sum: 5_000,
+                attributes: [attribute('gen_ai.token.type', 'input')],
+              },
+            ],
+          },
+        },
+      ],
+      'gemini-cli',
+    );
+  const captureStart = Date.parse(at('03:00:00'));
+  await telemetry.ingest('gemini', metric('03:05:00', '9007199254740992'), zone, captureStart);
+  const updated = metric('03:06:00', '9007199254740995');
+  await telemetry.ingest('gemini', updated, zone, captureStart);
+  await telemetry.ingest('gemini', updated, zone, captureStart);
+  const [usage] = await telemetry.usage(1, zone);
+  assert.equal(usage.requests, null);
+  assert.equal(usage.inputTokens, '9007199254740995');
+  assert.equal(usage.outputTokens, null);
+  assert.equal(usage.cacheTokens, '25');
+  assert.doesNotMatch(JSON.stringify(state()), /synthetic-model|synthetic-private/);
 });
 
 test('resuming ignores accumulated requests from the paused interval', async () => {
