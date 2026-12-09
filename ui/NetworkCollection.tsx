@@ -1,4 +1,3 @@
-import { useState, type FormEvent } from 'react';
 import type { NetworkCommand, NetworkStatus } from './network-api';
 import { observationTime } from './NetworkSnapshots';
 
@@ -68,7 +67,7 @@ export function NetworkCollection({
           </p>
         )}
         {status.available && status.state === 'disabled' && (
-          <EnableCollectionForm status={status} busy={busy} run={run} />
+          <DetectedApplications applications={status.suggestedApplications} busy={busy} run={run} />
         )}
         {status.available && status.state !== 'disabled' && (
           <>
@@ -101,90 +100,47 @@ export function NetworkCollection({
   );
 }
 
-function EnableCollectionForm({
-  status,
+function DetectedApplications({
+  applications,
   busy,
   run,
 }: {
-  status: NetworkStatus;
+  applications: string[];
   busy: boolean;
   run: (command: NetworkCommand) => Promise<boolean>;
 }) {
-  const [inputError, setInputError] = useState('');
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const applications = String(form.get('applications'))
-      .split(',')
-      .map((name) => name.trim());
-    const validApplicationName = (name: string) => {
-      const normalized = name.replace(/\.exe$/i, '');
-      return (
-        /^[a-z0-9][a-z0-9_. -]{0,63}$/i.test(name) &&
-        !/\.exe$/i.test(normalized) &&
-        normalized.trim() === normalized
-      );
-    };
-    if (applications.length > 24 || !applications.every(validApplicationName)) {
-      setInputError('Enter up to 24 exact application names. Separate names with commas.');
-      return;
-    }
-    if (form.get('consent') !== 'on') return;
-    setInputError('');
+  const enable = () =>
     void run({
       action: 'enable',
-      body: { applications, retentionDays: Number(form.get('retention')), consent: true },
+      body: { consent: true, expectedApplications: applications },
     });
-  };
   return (
-    <form onSubmit={submit} className="space-y-4 border-t border-base-300 pt-4">
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_9rem]">
-        <label className="fieldset">
-          <span className="fieldset-legend">Application names</span>
-          <input
-            className="input w-full"
-            name="applications"
-            defaultValue={status.applications.join(', ')}
-            type="text"
-            placeholder="node.exe, Code.exe"
-            maxLength={1600}
-            autoComplete="off"
-            spellCheck={false}
-            required
-          />
-          <span className="label whitespace-normal">Exact process names separated by commas.</span>
-        </label>
-        <label className="fieldset">
-          <span className="fieldset-legend">Retention (days)</span>
-          <input
-            className="input w-full"
-            name="retention"
-            type="number"
-            min={1}
-            max={7}
-            step={1}
-            defaultValue={status.retentionDays}
-            required
-          />
-        </label>
-      </div>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          className="checkbox checkbox-primary checkbox-sm"
-          name="consent"
-          type="checkbox"
-          required
-        />
-        <span>I authorize WID to collect local socket metadata for these applications.</span>
-      </label>
-      {inputError && (
-        <p role="alert" className="text-sm text-error">
-          {inputError}
-        </p>
+    <section className="space-y-3 border-t border-base-300 pt-4">
+      <h3 className="text-sm font-medium">Detected applications</h3>
+      {applications.length > 0 ? (
+        <>
+          <ul className="flex flex-wrap gap-2" aria-label="Detected applications">
+            {applications.map((name) => (
+              <li key={name} className="badge badge-outline">
+                {name}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-base-content/70">
+            Enable collection to approve local network sampling for the listed applications.
+          </p>
+        </>
+      ) : (
+        <p className="text-sm text-base-content/70">No supported applications detected.</p>
       )}
-      <button className="btn btn-primary" disabled={busy}>
+      <button
+        className="btn btn-primary"
+        type="button"
+        onClick={enable}
+        disabled={busy || !applications.length}
+      >
         Enable collection
       </button>
-    </form>
+    </section>
   );
 }

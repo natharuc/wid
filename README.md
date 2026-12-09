@@ -88,7 +88,7 @@ npm install -g github:natharuc/wid
 
 ## Network snapshots and local text checks
 
-On Windows, open **Network** and follow its instructions to unlock the view with `wid network access` from your own terminal. Keep that access key private. Choose the exact process names you want to observe and confirm the scope before enabling. The same controls are available in the CLI:
+On Windows, open **Network** from a browser running in your Windows session. The dashboard opens a local session automatically and detects supported agents with dedicated executable names. Review the displayed scope and select **Enable collection** to authorize it. The CLI also supports an explicit application scope:
 
 ```sh
 wid network status

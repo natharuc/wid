@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   exportNetworkSummary,
-  NetworkAccessError,
+  NetworkConflictError,
   networkSnapshots,
   networkStatus,
   updateNetworkCollection,
@@ -10,11 +10,7 @@ import {
   type NetworkStatus,
 } from './network-api';
 
-export function useNetworkSession(
-  accessKey: string,
-  initialStatus: NetworkStatus,
-  lock: (message: string) => void,
-) {
+export function useNetworkSession(initialStatus: NetworkStatus) {
   const [status, setStatus] = useState(initialStatus);
   const [snapshots, setSnapshots] = useState<NetworkSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -24,27 +20,22 @@ export function useNetworkSession(
   const currentRead = useRef<AbortController | null>(null);
   const currentAction = useRef<AbortController | null>(null);
 
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const [nextStatus, nextSnapshots] = await Promise.all([
-          networkStatus(accessKey, signal),
-          networkSnapshots(accessKey, signal),
-        ]);
-        if (signal.aborted) return;
-        setStatus(nextStatus);
-        setSnapshots(nextSnapshots);
-        setRefreshError('');
-      } catch (error) {
-        if (signal.aborted) return;
-        if (error instanceof NetworkAccessError) lock(error.message);
-        else setRefreshError('Could not refresh network observations.');
-      } finally {
-        if (!signal.aborted) setLoading(false);
-      }
-    },
-    [accessKey, lock],
-  );
+  const load = useCallback(async (signal: AbortSignal) => {
+    try {
+      const [nextStatus, nextSnapshots] = await Promise.all([
+        networkStatus(signal),
+        networkSnapshots(signal),
+      ]);
+      if (signal.aborted) return;
+      setStatus(nextStatus);
+      setSnapshots(nextSnapshots);
+      setRefreshError('');
+    } catch {
+      if (!signal.aborted) setRefreshError('Could not refresh network observations.');
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     if (currentAction.current || currentRead.current) return;
@@ -78,15 +69,16 @@ export function useNetworkSession(
     setBusy(true);
     setNotice('');
     try {
-      if (action.action === 'export') await exportNetworkSummary(accessKey, signal);
+      if (action.action === 'export') await exportNetworkSummary(signal);
       else {
-        await updateNetworkCollection(accessKey, action, signal);
+        await updateNetworkCollection(action, signal);
         if (action.action === 'purge') setSnapshots([]);
       }
       return !signal.aborted;
     } catch (error) {
       if (signal.aborted) return false;
-      if (error instanceof NetworkAccessError) lock(error.message);
+      if (action.action === 'enable' && error instanceof NetworkConflictError)
+        setNotice('Review the current applications before enabling collection.');
       else
         setNotice(action.action === 'export' ? 'Export failed.' : 'Could not update collection.');
       return false;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileText, Pilcrow } from 'lucide-react';
-import { NetworkAccessError, checkLocalText, type ProtectionFinding } from './network-api';
+import { checkLocalText, type ProtectionFinding } from './network-api';
 
 const maximumInputBytes = 64 * 1024;
 type CheckMode = 'text' | 'file';
@@ -16,13 +16,7 @@ async function readSelectedFile(file: File) {
   }
 }
 
-export function LocalProtectionCheck({
-  accessKey,
-  lock,
-}: {
-  accessKey: string;
-  lock: (message: string) => void;
-}) {
+export function LocalProtectionCheck() {
   const textInput = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -55,15 +49,13 @@ export function LocalProtectionCheck({
         return;
       }
       if (signal.aborted) return;
-      const result = await checkLocalText(accessKey, text, signal);
+      const result = await checkLocalText(text, signal);
       if (signal.aborted) return;
       if (textInput.current) textInput.current.value = '';
       if (fileInput.current) fileInput.current.value = '';
       setFindings(result);
-    } catch (failure) {
-      if (signal.aborted) return;
-      if (failure instanceof NetworkAccessError) lock(failure.message);
-      else setError('The text check failed. Try again.');
+    } catch {
+      if (!signal.aborted) setError('The text check failed. Try again.');
     } finally {
       if (!signal.aborted) setChecking(false);
       request.current = null;

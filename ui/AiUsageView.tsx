@@ -32,17 +32,9 @@ interface AiUsageReport {
   unattributed: number;
 }
 
-export function AiUsageView({
-  accessKey,
-  timezone,
-  lock,
-}: {
-  accessKey: string;
-  timezone: string;
-  lock: (message: string) => void;
-}) {
+export function AiUsageView({ timezone }: { timezone: string }) {
   const [days, setDays] = useState<ReportDays>(7);
-  const report = useNetworkReport<AiUsageReport>(accessKey, `ai?days=${days}`, lock);
+  const report = useNetworkReport<AiUsageReport>(`ai?days=${days}`);
 
   return (
     <section className="space-y-4" aria-labelledby="ai-usage-heading">
@@ -76,23 +68,15 @@ export function AiUsageView({
         </div>
       </div>
       {report.data && <AiUsageTables key={days} report={report.data} timezone={timezone} />}
-      <AiMetricsRetention accessKey={accessKey} lock={lock} refresh={report.refresh} />
-      <AiCatalog accessKey={accessKey} lock={lock} />
+      <AiMetricsRetention refresh={report.refresh} />
+      <AiCatalog />
     </section>
   );
 }
 
-function AiMetricsRetention({
-  accessKey,
-  lock,
-  refresh,
-}: {
-  accessKey: string;
-  lock: (message: string) => void;
-  refresh: () => void;
-}) {
+function AiMetricsRetention({ refresh }: { refresh: () => void }) {
   const [confirming, setConfirming] = useState(false);
-  const update = useNetworkWrite(lock, accessKey);
+  const update = useNetworkWrite();
   async function purge() {
     if (await update.save('metrics/purge', { confirm: true })) {
       setConfirming(false);
@@ -113,9 +97,7 @@ function AiMetricsRetention({
         )}
         {confirming ? (
           <NetworkPurgeConfirmation<{ records: number }>
-            accessKey={accessKey}
             path="metrics/purge-preview"
-            lock={lock}
             describe={({ records }) => `Delete all ${records} imported usage records?`}
             cancel={() => setConfirming(false)}
             confirm={purge}

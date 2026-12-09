@@ -6,15 +6,9 @@ import { useNetworkWrite } from './useNetworkWrite';
 
 type PolicyRule = NetworkRiskPolicy['rules'][number];
 
-export function ProtectionRules({
-  accessKey,
-  lock,
-}: {
-  accessKey: string;
-  lock: (message: string) => void;
-}) {
-  const report = useNetworkReport<NetworkRiskPolicy>(accessKey, 'rules', lock);
-  const update = useNetworkWrite(lock, accessKey);
+export function ProtectionRules() {
+  const report = useNetworkReport<NetworkRiskPolicy>('rules');
+  const update = useNetworkWrite();
   const [draft, setDraft] = useState<NetworkRiskPolicy>();
   const policy = draft ?? report.data;
 

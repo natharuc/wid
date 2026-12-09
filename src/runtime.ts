@@ -25,6 +25,9 @@ import { NetworkRisk } from './application/network-risk.js';
 import { NetworkRiskFiles } from './infrastructure/network-risk-files.js';
 import { classifyApplication } from './domain/ai-app-catalog.js';
 import { NetworkMcpAccess } from './interface/network-mcp.js';
+import { NetworkBrowserSessions } from './interface/network-browser-sessions.js';
+import { verifyWindowsPeerOwner } from './infrastructure/windows-peer-owner.js';
+import { suggestAgentApplications } from './domain/network-agent-scope.js';
 
 export { instanceId } from './infrastructure/runtime-identity.js';
 export { readDesiredState, setDesiredState } from './infrastructure/runtime-state.js';
@@ -106,6 +109,20 @@ export async function runServer(directory: string) {
       async () => (await settings.read()).timezone,
     );
     let closing = false;
+    let networkSetup: Promise<void> | undefined;
+    const initializeNetwork = () => {
+      if (process.platform !== 'win32') return Promise.resolve();
+      networkSetup ??= networkFiles
+        .provisionAccessKey()
+        .then(() => {
+          if (!closing) network.start();
+        })
+        .catch((error) => {
+          networkSetup = undefined;
+          throw error;
+        });
+      return networkSetup;
+    };
     const close = async (reason: string) => {
       if (closing) return;
       closing = true;
@@ -115,6 +132,7 @@ export async function runServer(directory: string) {
       );
       server.closeIdleConnections();
       await drained;
+      await networkSetup?.catch(() => {});
       await network.close();
       await database!.close();
       await log.write('backend_stopped', { reason });
@@ -143,6 +161,12 @@ export async function runServer(directory: string) {
         agentEnabled: async (agent) => (await settings.read()).agents[agent],
         authorizes: (header) => networkFiles.authorizes(header),
         timezone: async () => (await settings.read()).timezone,
+        browserSessions:
+          process.platform === 'win32'
+            ? new NetworkBrowserSessions(verifyWindowsPeerOwner)
+            : undefined,
+        initializeNetwork,
+        suggestedApplications: async () => suggestAgentApplications(await agents.list()),
       },
       onShutdown: () => {
         void close('shutdown_requested');
@@ -155,7 +179,7 @@ export async function runServer(directory: string) {
     });
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', terminate);
-    network.start();
+    void initializeNetwork().catch(() => log.write('network_setup_unavailable'));
     await log.write('backend_listening', { port: config.port, instanceId: instanceId(directory) });
     console.log(`WID http://127.0.0.1:${config.port}\nData: ${directory}`);
   } catch (error) {

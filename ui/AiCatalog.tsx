@@ -41,15 +41,9 @@ function list(value: string) {
     .filter(Boolean);
 }
 
-export function AiCatalog({
-  accessKey,
-  lock,
-}: {
-  accessKey: string;
-  lock: (message: string) => void;
-}) {
-  const report = useNetworkReport<CatalogReport>(accessKey, 'catalog', lock);
-  const update = useNetworkWrite(lock, accessKey);
+export function AiCatalog() {
+  const report = useNetworkReport<CatalogReport>('catalog');
+  const update = useNetworkWrite();
   const [draft, setDraft] = useState<CatalogDraft>();
   const [validation, setValidation] = useState('');
   const catalog = report.data;

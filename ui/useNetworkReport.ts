@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NetworkAccessError, readNetworkResource } from './network-api';
+import { readNetworkResource } from './network-api';
 
 interface ReportResult<T> {
   path: string;
@@ -7,12 +7,7 @@ interface ReportResult<T> {
   failed: boolean;
 }
 
-export function useNetworkReport<T>(
-  accessKey: string,
-  path: string,
-  lock: (message: string) => void,
-  revision?: string,
-) {
+export function useNetworkReport<T>(path: string, revision?: string) {
   const [result, setResult] = useState<ReportResult<T>>();
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -23,17 +18,15 @@ export function useNetworkReport<T>(
       active = controller;
       const { signal } = controller;
       try {
-        const data = await readNetworkResource<T>(accessKey, path, signal);
+        const data = await readNetworkResource<T>(path, signal);
         if (!signal.aborted) setResult({ path, data, failed: false });
-      } catch (error) {
+      } catch {
         if (signal.aborted) return;
-        if (error instanceof NetworkAccessError) lock(error.message);
-        else
-          setResult((previous) => ({
-            path,
-            data: previous?.path === path ? previous.data : undefined,
-            failed: true,
-          }));
+        setResult((previous) => ({
+          path,
+          data: previous?.path === path ? previous.data : undefined,
+          failed: true,
+        }));
       } finally {
         active = undefined;
       }
@@ -44,7 +37,7 @@ export function useNetworkReport<T>(
       window.clearInterval(poll);
       active?.abort();
     };
-  }, [accessKey, path, lock, reload, revision]);
+  }, [path, reload, revision]);
   const current = result?.path === path ? result : undefined;
   return {
     data: current?.data,

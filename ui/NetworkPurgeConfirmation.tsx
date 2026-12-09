@@ -2,25 +2,21 @@ import type { ReactNode } from 'react';
 import { useNetworkReport } from './useNetworkReport';
 
 export function NetworkPurgeConfirmation<Preview>({
-  accessKey,
   path,
-  lock,
   describe,
   cancel,
   confirm,
   action,
   busy,
 }: {
-  accessKey: string;
   path: string;
-  lock: (message: string) => void;
   describe: (preview: Preview) => ReactNode;
   cancel: () => void;
   confirm: () => Promise<void>;
   action: string;
   busy: boolean;
 }) {
-  const preview = useNetworkReport<Preview>(accessKey, path, lock);
+  const preview = useNetworkReport<Preview>(path);
   return (
     <div className="alert alert-warning alert-soft text-sm">
       <div className="space-y-3">

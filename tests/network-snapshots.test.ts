@@ -12,6 +12,7 @@ import { WorkService } from '../src/application/work-service.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
 import { createApp } from '../src/interface/http.js';
+import { NetworkBrowserSessions } from '../src/interface/network-browser-sessions.js';
 import {
   defaultNetworkSettings,
   type NetworkCollection,
@@ -232,6 +233,17 @@ test(
       throw new Error('Unexpected journal access');
     };
     const settings = new SettingsStore('unused-network-fixture-path');
+    let now = Date.parse('2026-12-09T14:00:00.000Z');
+    let peerOwned = false;
+    let proofCount = 0;
+    let suggestions = ['codex'];
+    const browserSessions = new NetworkBrowserSessions(
+      async () => {
+        proofCount++;
+        return peerOwned;
+      },
+      () => now,
+    );
     const app = createApp({
       work: new WorkService({
         command: unrelatedJournalCall,
@@ -246,6 +258,8 @@ test(
         network,
         authorizes: async (header) => header === 'Bearer synthetic-test-key',
         timezone: async () => 'America/Sao_Paulo',
+        browserSessions,
+        suggestedApplications: async () => suggestions,
       },
     });
     const server = app.listen(0, '127.0.0.1');
@@ -308,5 +322,60 @@ test(
     assert.equal(store.snapshots.length, 1);
     assert.deepEqual(await (await requestPurge(true, headers)).json(), { removed: 1 });
     assert.deepEqual(store.snapshots, []);
+
+    const origin = new URL(endpoint).origin;
+    const sessionHeaders = {
+      'X-WID-Client': 'wid',
+      'Sec-Fetch-Site': 'same-origin',
+      Origin: origin,
+    };
+    const openSession = (requestHeaders: Record<string, string>) =>
+      fetch(`${endpoint}/session`, { method: 'POST', headers: requestHeaders });
+    const crossOrigin = origin.replace('127.0.0.1', 'localhost');
+    assert.equal((await openSession({ ...sessionHeaders, Origin: crossOrigin })).status, 403);
+    assert.equal(
+      (await openSession({ ...sessionHeaders, 'Sec-Fetch-Site': 'same-site' })).status,
+      403,
+    );
+    assert.equal(proofCount, 0);
+    assert.equal((await openSession(sessionHeaders)).status, 403);
+    peerOwned = true;
+    const opened = await openSession(sessionHeaders);
+    assert.equal(opened.status, 200);
+    assert.equal(opened.headers.get('set-cookie'), null);
+    assert.equal(opened.headers.get('cache-control'), 'no-store');
+    const { token } = (await opened.json()) as { token: string };
+    assert.match(token, /^wid-browser\./);
+    const browserHeaders = { Authorization: `Bearer ${token}` };
+    const status = await fetch(`${endpoint}/status`, { headers: browserHeaders });
+    assert.equal(status.status, 200);
+    assert.deepEqual((await status.json()).suggestedApplications, ['codex']);
+    assert.equal(
+      (
+        await fetch(`${endpoint.replace('127.0.0.1', 'localhost')}/status`, {
+          headers: browserHeaders,
+        })
+      ).status,
+      401,
+    );
+    assert.equal(
+      (await fetch(`${endpoint}/agent-access`, { headers: browserHeaders })).status,
+      401,
+    );
+
+    const enable = (body: unknown) =>
+      fetch(`${endpoint}/enable`, {
+        method: 'POST',
+        headers: { ...purgeHeaders, ...browserHeaders },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await enable({ applications: ['node'], consent: true })).status, 400);
+    suggestions = ['claude', 'codex'];
+    assert.equal((await enable({ expectedApplications: ['codex'], consent: true })).status, 409);
+    assert.equal((await store.readSettings()).state, 'disabled');
+    assert.equal((await enable({ expectedApplications: suggestions, consent: true })).status, 204);
+    assert.deepEqual((await store.readSettings()).applications, suggestions);
+    now += 31 * 60_000;
+    assert.equal((await fetch(`${endpoint}/status`, { headers: browserHeaders })).status, 401);
   },
 );

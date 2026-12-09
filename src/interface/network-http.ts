@@ -22,6 +22,7 @@ import {
   type NetworkMcpKind,
 } from './network-mcp.js';
 import { checkSelectedText, localProtectionInputLimit } from '../domain/local-protection.js';
+import type { NetworkBrowserSessions } from './network-browser-sessions.js';
 
 export interface NetworkHttpOptions {
   network: NetworkSnapshots;
@@ -31,9 +32,18 @@ export interface NetworkHttpOptions {
   risk?: NetworkRisk;
   agentAccess?: NetworkMcpAccess;
   agentEnabled?: (agent: AgentId) => Promise<boolean>;
+  browserSessions?: NetworkBrowserSessions;
+  initializeNetwork?: () => Promise<void>;
+  suggestedApplications?: () => Promise<string[]>;
 }
 
 const reportDays = z.enum(['1', '7', '30']).default('1').transform(Number);
+const automaticCollectionConsent = z
+  .object({
+    consent: z.literal(true),
+    expectedApplications: z.array(networkApplicationNameSchema).min(1).max(24),
+  })
+  .strict();
 
 export async function networkAgentGranted(options: NetworkHttpOptions, agent: AgentId) {
   return (
@@ -59,17 +69,52 @@ export async function networkAgentReport(
 }
 
 export function networkRouter(options: NetworkHttpOptions) {
-  const { network, authorizes, timezone, ai, risk, agentAccess } = options;
+  const { network, authorizes, timezone, ai, risk, agentAccess, browserSessions } = options;
   const router = Router();
-  router.use(async (req, res, next) => {
+  router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (!(await authorizes(req.get('authorization'))))
-      return res.status(401).json({ error: 'A local network access key is required.' });
     next();
+  });
+  router.post('/session', async (req, res) => {
+    const authority = req.get('host') ?? '';
+    if (req.get('origin') !== `http://${authority}` || req.get('sec-fetch-site') !== 'same-origin')
+      return res.status(403).json({ error: 'Open Network in the local WID dashboard.' });
+    if (!browserSessions)
+      return res.status(501).json({ error: 'Automatic network access requires Windows.' });
+    const session = await browserSessions.open(req.socket, authority);
+    if (session.state === 'denied')
+      return res
+        .status(403)
+        .json({ error: 'Open Network from a browser running in your Windows session.' });
+    if (session.state === 'busy')
+      return res.status(503).json({ error: 'Network access is busy. Try again shortly.' });
+    await options.initializeNetwork?.();
+    if (req.socket.destroyed) return;
+    res.json({ token: session.token });
+  });
+  router.use(async (req, res, next) => {
+    const authorization = req.get('authorization');
+    if (await authorizes(authorization)) {
+      res.locals.ownerKey = true;
+      return next();
+    }
+    if (browserSessions?.authorizes(authorization, req.get('host') ?? '')) return next();
+    return res.status(401).json({ error: 'A local network session is required.' });
+  });
+  router.use(['/agent-access', '/agent'], (_req, res, next) => {
+    if (res.locals.ownerKey) return next();
+    res.status(401).json({ error: 'This route requires local agent access.' });
   });
   // A UTF-8 byte can require six JSON bytes when escaped as a control character.
   router.use(json({ limit: '400kb' }));
-  router.get('/status', async (_req, res) => res.json(await network.status()));
+  router.get('/status', async (_req, res) => {
+    const status = await network.status();
+    const suggestedApplications =
+      status.available && status.state === 'disabled'
+        ? ((await options.suggestedApplications?.()) ?? [])
+        : [];
+    res.json({ ...status, suggestedApplications });
+  });
   if (agentAccess) {
     router.get('/agent-access', async (_req, res) => res.json(await agentAccess.read()));
     router.put('/agent-access', async (req, res) => res.json(await agentAccess.set(req.body)));
@@ -181,7 +226,16 @@ export function networkRouter(options: NetworkHttpOptions) {
     res.json(await network.exportAggregates(await timezone()));
   });
   router.post('/enable', async (req, res) => {
-    await network.enable(req.body);
+    if (res.locals.ownerKey) {
+      await network.enable(req.body);
+    } else {
+      const { expectedApplications } = automaticCollectionConsent.parse(req.body);
+      const applications = (await options.suggestedApplications?.()) ?? [];
+      if (JSON.stringify(applications) !== JSON.stringify(expectedApplications))
+        throw new NetworkControlError('Detected applications changed. Review the updated list.');
+      const { retentionDays } = await network.status();
+      await network.enable({ applications, retentionDays, consent: true });
+    }
     res.status(204).end();
   });
   for (const action of ['pause', 'resume', 'disable'] as const) {

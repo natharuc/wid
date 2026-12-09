@@ -18,43 +18,23 @@ const reviewLabels = {
 
 type ReviewStatus = keyof typeof reviewLabels;
 
-export function DataProtectionView({
-  accessKey,
-  timezone,
-  lock,
-}: {
-  accessKey: string;
-  timezone: string;
-  lock: (message: string) => void;
-}) {
+export function DataProtectionView({ timezone }: { timezone: string }) {
   return (
     <section className="space-y-4" aria-labelledby="data-protection-heading">
       <h2 className="text-xl font-semibold" id="data-protection-heading">
         Data protection
       </h2>
-      <LocalProtectionCheck accessKey={accessKey} lock={lock} />
-      <ProtectionFindings accessKey={accessKey} timezone={timezone} lock={lock} />
-      <ProtectionRules accessKey={accessKey} lock={lock} />
+      <LocalProtectionCheck />
+      <ProtectionFindings timezone={timezone} />
+      <ProtectionRules />
     </section>
   );
 }
 
-function ProtectionFindings({
-  accessKey,
-  timezone,
-  lock,
-}: {
-  accessKey: string;
-  timezone: string;
-  lock: (message: string) => void;
-}) {
+function ProtectionFindings({ timezone }: { timezone: string }) {
   const [status, setStatus] = useState<ReviewStatus | ''>('');
-  const report = useNetworkReport<{ findings: NetworkFinding[] }>(
-    accessKey,
-    'findings?limit=256',
-    lock,
-  );
-  const update = useNetworkWrite(lock, accessKey);
+  const report = useNetworkReport<{ findings: NetworkFinding[] }>('findings?limit=256');
+  const update = useNetworkWrite();
   const findings = report.data?.findings ?? [];
   const visible = status ? findings.filter((finding) => finding.status === status) : findings;
 
