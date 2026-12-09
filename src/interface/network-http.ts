@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { NetworkControlError, type NetworkSnapshots } from '../application/network-snapshots.js';
 import { AiReportConflict, reportWindow, type AiReports } from '../application/ai-reports.js';
 import { AI_APP_CATALOG_VERSION, classifyApplication } from '../domain/ai-app-catalog.js';
+import { buildAiCallDashboards } from '../domain/ai-call-dashboard.js';
+import type { StoredUsageRecord } from '../domain/ai-usage.js';
 import {
-  maximumNetworkApplications,
   networkApplicationNameSchema,
   networkSnapshotLimit,
   networkSnapshotPageLimit,
@@ -31,6 +32,7 @@ export interface NetworkHttpOptions {
   authorizes: (header: string | undefined) => Promise<boolean>;
   timezone: () => Promise<string>;
   ai?: AiReports;
+  automaticUsage?: (days: number, timezone: string) => Promise<StoredUsageRecord[]>;
   risk?: NetworkRisk;
   agentAccess?: NetworkMcpAccess;
   agentEnabled?: (agent: AgentId) => Promise<boolean>;
@@ -40,15 +42,6 @@ export interface NetworkHttpOptions {
 }
 
 const reportDays = z.enum(['1', '7', '30']).default('1').transform(Number);
-const automaticCollectionConsent = z
-  .object({
-    consent: z.literal(true),
-    expectedApplications: z
-      .array(networkApplicationNameSchema)
-      .min(1)
-      .max(maximumNetworkApplications),
-  })
-  .strict();
 
 export async function networkAgentGranted(options: NetworkHttpOptions, agent: AgentId) {
   return (
@@ -170,20 +163,69 @@ export function networkRouter(options: NetworkHttpOptions) {
     const zone = await timezone();
     res.json(summarizeNetwork(await snapshotsFor(days, zone), zone, days, application));
   });
+  async function overviewEvidence(days: number, zone: string) {
+    const { firstDay, lastDay } = reportWindow(days, zone);
+    const isInWindow = (day: string) => day >= firstDay && day <= lastDay;
+    const [snapshots, reportedUsage, automaticUsage, findings] = await Promise.all([
+      snapshotsFor(days, zone),
+      ai?.reportedUsage(days, zone) ?? [],
+      options.automaticUsage?.(days, zone) ?? [],
+      risk?.findings() ?? [],
+    ]);
+    return {
+      snapshots,
+      reportedUsage,
+      automaticUsage: automaticUsage.filter(({ day }) => isInWindow(day)),
+      findings: findings.filter(({ observedAt }) => isInWindow(localDay(observedAt, zone))),
+    };
+  }
+
   router.get('/overview', async (req, res) => {
     const days = reportDays.parse(req.query.days);
     const zone = await timezone();
-    const { firstDay, lastDay } = reportWindow(days, zone);
-    const [snapshots, metrics, findings] = await Promise.all([
-      snapshotsFor(days, zone),
-      ai?.reportedUsage(days, zone) ?? [],
-      risk?.findings() ?? [],
-    ]);
-    const windowFindings = findings.filter(({ observedAt }) => {
-      const day = localDay(observedAt, zone);
-      return day >= firstDay && day <= lastDay;
+    const { snapshots, reportedUsage, automaticUsage, findings } = await overviewEvidence(
+      days,
+      zone,
+    );
+    const report = summarizeNetworkOverview(snapshots, reportedUsage, findings, days);
+    if (!options.automaticUsage) return res.json(report);
+    const automatic = summarizeNetworkOverview([], automaticUsage, [], days);
+    const definitions = new Set(
+      automaticUsage
+        .filter(({ requests }) => requests !== null)
+        .map(({ definition }) => definition),
+    );
+    res.json({
+      ...report,
+      automaticAiRequests: definitions.size > 1 ? null : automatic.reportedAiRequests,
+      automaticReportingSources: automatic.reportingSources,
     });
-    res.json(summarizeNetworkOverview(snapshots, metrics, windowFindings, days));
+  });
+
+  async function callAgentDashboards(days: number) {
+    const zone = await timezone();
+    const [evidence, status, suggested, rules] = await Promise.all([
+      overviewEvidence(days, zone),
+      network.status(),
+      options.suggestedApplications?.() ?? [],
+      ai?.classificationRules(),
+    ]);
+    return buildAiCallDashboards({
+      ...evidence,
+      applications: [...status.applications, ...suggested],
+      rules,
+    });
+  }
+
+  router.get('/call-agents', async (req, res) => {
+    const dashboards = await callAgentDashboards(reportDays.parse(req.query.days));
+    res.json({ agents: dashboards.map(({ agent }) => agent) });
+  });
+  router.get('/call-agents/:id', async (req, res) => {
+    const id = z.string().min(1).max(256).parse(req.params.id);
+    const dashboards = await callAgentDashboards(reportDays.parse(req.query.days));
+    const dashboard = dashboards.find(({ agent }) => agent.id === id);
+    return dashboard ? res.json(dashboard) : res.status(404).json({ error: 'AI agent not found.' });
   });
   if (ai) {
     router.get('/catalog', async (_req, res) => res.json(await ai.catalog()));
@@ -248,19 +290,9 @@ export function networkRouter(options: NetworkHttpOptions) {
     if (res.locals.ownerKey) {
       await network.enable(req.body);
     } else {
-      const { expectedApplications } = automaticCollectionConsent.parse(req.body);
-      const applications = (await options.suggestedApplications?.()) ?? [];
-      if (JSON.stringify(applications) !== JSON.stringify(expectedApplications))
-        throw new NetworkControlError('Detected applications changed. Review the updated list.');
-      const { retentionDays } = await network.status();
-      await network.enable({ applications, retentionDays, consent: true });
+      z.strictObject({}).parse(req.body);
+      await network.enableAutomatically();
     }
-    res.status(204).end();
-  });
-  router.post('/approve-applications', async (req, res) => {
-    const { expectedApplications } = automaticCollectionConsent.parse(req.body);
-    const detectedApplications = (await options.suggestedApplications?.()) ?? [];
-    await network.approveDetectedApplications(detectedApplications, expectedApplications);
     res.status(204).end();
   });
   for (const action of ['pause', 'resume', 'disable'] as const) {

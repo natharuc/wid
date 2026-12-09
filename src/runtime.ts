@@ -1,5 +1,6 @@
 import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -28,6 +29,9 @@ import { NetworkMcpAccess } from './interface/network-mcp.js';
 import { NetworkBrowserSessions } from './interface/network-browser-sessions.js';
 import { verifyWindowsPeerOwner } from './infrastructure/windows-peer-owner.js';
 import { suggestAgentApplications } from './domain/network-agent-scope.js';
+import { AiCallTelemetry } from './application/ai-call-telemetry.js';
+import { AiCallTelemetryFiles } from './infrastructure/ai-call-telemetry-files.js';
+import { configureAgentTelemetry } from './infrastructure/agent-telemetry-configuration.js';
 
 export { instanceId } from './infrastructure/runtime-identity.js';
 export { readDesiredState, setDesiredState } from './infrastructure/runtime-state.js';
@@ -80,7 +84,10 @@ export async function runServer(directory: string) {
   const networkFiles = new NetworkFiles(directory);
   const privateNetwork = new PrivateNetworkDirectory(directory);
   const ai = new AiReports(new AiReportFiles(privateNetwork));
+  const callTelemetry = new AiCallTelemetry(new AiCallTelemetryFiles(privateNetwork));
   const risk = new NetworkRisk(new NetworkRiskFiles(directory));
+  const { settings, agents } = composition(directory);
+  const detectNetworkApplications = async () => suggestAgentApplications(await agents.list());
   const network = new NetworkSnapshots(
     new WindowsNetworkCollector(),
     networkFiles,
@@ -93,12 +100,12 @@ export async function runServer(directory: string) {
       );
     },
     () => risk.prune(),
+    detectNetworkApplications,
   );
   let database: Awaited<ReturnType<typeof openDatabase>> | undefined;
   await log.write('backend_starting');
   try {
     await requireRunning(directory);
-    const { settings, agents } = composition(directory);
     const config = await settings.read();
     database = await openDatabase(join(directory, 'postgres'), process.env.WID_DATABASE_URL);
     await migrate(database);
@@ -110,12 +117,56 @@ export async function runServer(directory: string) {
     );
     let closing = false;
     let networkSetup: Promise<void> | undefined;
+    let telemetrySetup: Promise<void> | undefined;
+    const windows = process.platform === 'win32';
+    const defaultInstall =
+      windows &&
+      resolve(directory).toLowerCase() ===
+        resolve(
+          process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'),
+          'wid',
+        ).toLowerCase();
+    const configureTelemetry = () => {
+      if (!defaultInstall || closing || telemetrySetup) return;
+      telemetrySetup = (async () => {
+        const localOwnerKey = await networkFiles.getAccessKey();
+        if (!localOwnerKey) return;
+        const installed = await agents.list();
+        const eligible = [];
+        for (const agent of installed) {
+          if (!agent.detected || (agent.id !== 'codex' && agent.id !== 'gemini')) continue;
+          const application = agent.id === 'gemini' ? 'gemini-cli' : agent.id;
+          if ((await network.capturePermission(application)).recording) eligible.push(agent);
+        }
+        const results = await configureAgentTelemetry({
+          agents: eligible,
+          port: config.port,
+          localOwnerKey,
+        });
+        for (const result of results) {
+          if (!result.configured)
+            await log.write('local_call_telemetry_setup_failed', { agent: result.agent });
+        }
+      })()
+        .catch(() => log.write('local_call_telemetry_setup_failed'))
+        .finally(() => {
+          telemetrySetup = undefined;
+        });
+    };
+    let telemetryTimer: NodeJS.Timeout | undefined;
     const initializeNetwork = () => {
-      if (process.platform !== 'win32') return Promise.resolve();
+      if (!windows) return Promise.resolve();
       networkSetup ??= networkFiles
         .provisionAccessKey()
         .then(() => {
-          if (!closing) network.start();
+          if (!closing) {
+            network.start();
+            configureTelemetry();
+            if (defaultInstall) {
+              telemetryTimer = setInterval(configureTelemetry, 60_000);
+              telemetryTimer.unref();
+            }
+          }
         })
         .catch((error) => {
           networkSetup = undefined;
@@ -126,6 +177,7 @@ export async function runServer(directory: string) {
     const close = async (reason: string) => {
       if (closing) return;
       closing = true;
+      clearInterval(telemetryTimer);
       await log.write('backend_stopping', { reason });
       const drained = new Promise<void>((done, reject) =>
         server.close((error) => (error ? reject(error) : done())),
@@ -133,6 +185,7 @@ export async function runServer(directory: string) {
       server.closeIdleConnections();
       await drained;
       await networkSetup?.catch(() => {});
+      await telemetrySetup;
       await network.close();
       await database!.close();
       await log.write('backend_stopped', { reason });
@@ -153,6 +206,14 @@ export async function runServer(directory: string) {
       agents,
       instanceId: instanceId(directory),
       webPath: fileURLToPath(new URL('../web/', import.meta.url)),
+      aiCallTelemetry: windows
+        ? {
+            telemetry: callTelemetry,
+            key: () => networkFiles.getAccessKey(),
+            timezone: async () => (await settings.read()).timezone,
+            capturePermission: (application) => network.capturePermission(application),
+          }
+        : undefined,
       network: {
         network,
         ai,
@@ -166,7 +227,10 @@ export async function runServer(directory: string) {
             ? new NetworkBrowserSessions(verifyWindowsPeerOwner)
             : undefined,
         initializeNetwork,
-        suggestedApplications: async () => suggestAgentApplications(await agents.list()),
+        suggestedApplications: detectNetworkApplications,
+        automaticUsage: windows
+          ? (days, timezone) => callTelemetry.usage(days, timezone)
+          : undefined,
       },
       onShutdown: () => {
         void close('shutdown_requested');

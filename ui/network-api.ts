@@ -1,6 +1,7 @@
 export interface NetworkStatus {
   available: boolean;
   state: 'disabled' | 'paused' | 'recording';
+  scopeMode: 'automatic' | 'manual';
   applications: string[];
   suggestedApplications: string[];
   retentionDays: number;
@@ -29,11 +30,7 @@ export interface NetworkSnapshot {
 export class NetworkConflictError extends Error {}
 
 export type NetworkCommand =
-  | {
-      action: 'enable' | 'approve-applications';
-      body: { consent: true; expectedApplications: string[] };
-    }
-  | { action: 'pause' | 'resume' | 'disable'; body: Record<string, never> }
+  | { action: 'enable' | 'pause' | 'resume' | 'disable'; body: Record<string, never> }
   | { action: 'purge'; body: { confirm: true } };
 
 const localRequestOptions = {

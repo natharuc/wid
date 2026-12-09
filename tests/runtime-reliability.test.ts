@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { RuntimeLog } from '../src/infrastructure/runtime-log.js';
+import { NetworkFiles } from '../src/infrastructure/network-files.js';
+import { defaultNetworkSettings } from '../src/domain/network-snapshot.js';
 import { acquireRuntimeLease, runtimeLeaseOwner } from '../src/infrastructure/runtime-lease.js';
 import { superviseRuntime } from '../src/infrastructure/runtime-supervisor.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
@@ -147,6 +149,11 @@ test(
     try {
       const settings = new SettingsStore(directory);
       await settings.update((config) => ({ ...config, port }));
+      if (process.platform === 'win32') {
+        const networkFiles = new NetworkFiles(directory);
+        await networkFiles.provisionAccessKey();
+        await networkFiles.saveSettings(defaultNetworkSettings);
+      }
       const db = await openDatabase(join(directory, 'postgres'));
       await migrate(db);
       const created = await new WorkService(new SqlWorkStore(db)).create(

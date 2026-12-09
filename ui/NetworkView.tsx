@@ -3,6 +3,8 @@ import { Settings2 } from 'lucide-react';
 import { api, type Settings } from './api';
 import { AiUsageView } from './AiUsageView';
 import { DataProtectionView } from './DataProtectionView';
+import { NetworkCallAgentView } from './NetworkCallAgentView';
+import { networkCallAgentHash } from './NetworkCallCards';
 import { NetworkCollectionStatus } from './NetworkCollection';
 import { NetworkOverview } from './NetworkOverview';
 import type { ReportDays } from './NetworkReportTable';
@@ -19,8 +21,25 @@ const views = [
   { id: 'data-protection', title: 'Data Protection' },
 ] as const;
 
-function selectedView() {
-  return views.find((view) => `#${view.id}` === window.location.hash)?.id ?? 'network';
+type NetworkWorkspaceView =
+  { id: (typeof views)[number]['id'] } | { id: 'call-agent'; agentId: string; days: ReportDays };
+
+function selectedView(): NetworkWorkspaceView {
+  const hash = window.location.hash;
+  const detail = /^#agent\/([^/?]+)(?:\?(.*))?$/.exec(hash);
+  if (detail) {
+    try {
+      const days = Number(new URLSearchParams(detail[2]).get('days'));
+      return {
+        id: 'call-agent',
+        agentId: decodeURIComponent(detail[1]),
+        days: days === 7 || days === 30 ? days : 1,
+      };
+    } catch {
+      return { id: 'network' };
+    }
+  }
+  return { id: views.find((view) => `#${view.id}` === hash)?.id ?? 'network' };
 }
 
 export function NetworkPage() {
@@ -86,11 +105,19 @@ function NetworkWorkspace({
   timezone: string;
 }) {
   const [view, setView] = useState(selectedView);
+  const [days, setDays] = useState<ReportDays>(() => (view.id === 'call-agent' ? view.days : 1));
   useEffect(() => {
     const syncView = () => setView(selectedView());
     window.addEventListener('hashchange', syncView);
     return () => window.removeEventListener('hashchange', syncView);
   }, []);
+
+  function changeAgentDays(agentId: string, nextDays: ReportDays) {
+    window.history.replaceState(window.history.state, '', networkCallAgentHash(agentId, nextDays));
+    setView({ id: 'call-agent', agentId, days: nextDays });
+  }
+
+  const selectedTab = view.id === 'call-agent' ? 'network' : view.id;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -98,18 +125,33 @@ function NetworkWorkspace({
           {views.map(({ id, title }) => (
             <a
               key={id}
-              className={`tab ${id === view ? 'tab-active' : ''}`}
+              className={`tab ${id === selectedTab ? 'tab-active' : ''}`}
               href={`#${id}`}
-              aria-current={id === view ? 'page' : undefined}
+              aria-current={id === view.id ? 'page' : undefined}
             >
               {title}
             </a>
           ))}
         </nav>
       </div>
-      {view === 'network' && <NetworkDashboard initialStatus={initialStatus} timezone={timezone} />}
-      {view === 'ai-usage' && <AiUsageView timezone={timezone} />}
-      {view === 'data-protection' && <DataProtectionView timezone={timezone} />}
+      {view.id === 'network' && (
+        <NetworkDashboard
+          initialStatus={initialStatus}
+          timezone={timezone}
+          days={days}
+          onDaysChange={setDays}
+        />
+      )}
+      {view.id === 'call-agent' && (
+        <NetworkCallAgentView
+          agentId={view.agentId}
+          days={view.days}
+          onDaysChange={(nextDays) => changeAgentDays(view.agentId, nextDays)}
+          timezone={timezone}
+        />
+      )}
+      {view.id === 'ai-usage' && <AiUsageView timezone={timezone} />}
+      {view.id === 'data-protection' && <DataProtectionView timezone={timezone} />}
     </div>
   );
 }
@@ -117,12 +159,15 @@ function NetworkWorkspace({
 function NetworkDashboard({
   initialStatus,
   timezone,
+  days,
+  onDaysChange,
 }: {
   initialStatus: NetworkStatus;
   timezone: string;
+  days: ReportDays;
+  onDaysChange: (days: ReportDays) => void;
 }) {
   const session = useNetworkSession(initialStatus);
-  const [days, setDays] = useState<ReportDays>(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const revision = session.snapshots[0]?.id ?? '';
   return (
@@ -152,7 +197,12 @@ function NetworkDashboard({
           {session.refreshError}
         </p>
       )}
-      <NetworkOverview days={days} onDaysChange={setDays} timezone={timezone} revision={revision} />
+      <NetworkOverview
+        days={days}
+        onDaysChange={onDaysChange}
+        timezone={timezone}
+        revision={revision}
+      />
       <NetworkSummary days={days} applications={session.status.applications} revision={revision} />
       {(!session.refreshError || session.snapshots.length > 0) && (
         <NetworkSnapshots

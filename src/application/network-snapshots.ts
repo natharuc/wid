@@ -13,7 +13,7 @@ import {
 import { localDay } from '../domain/time.js';
 
 export interface NetworkSnapshotStore {
-  readSettings(): Promise<NetworkSettings>;
+  readSettings(): Promise<NetworkSettings | undefined>;
   saveSettings(settings: NetworkSettings): Promise<void>;
   append(snapshot: NetworkSnapshot, retentionDays: number): Promise<void>;
   list(retentionDays: number, limit: number): Promise<NetworkSnapshot[]>;
@@ -28,9 +28,25 @@ export interface NetworkCollector {
 
 export class NetworkControlError extends Error {}
 
+const legacyAutomaticApplications = ['claude', 'codex', 'cursor', 'opencode', 'opencode-cli'];
+
+function isLegacyAutomaticScope(settings: NetworkSettings) {
+  if (settings.scopeMode || settings.state !== 'recording' || settings.retentionDays !== 1)
+    return false;
+  const legacyApplications = settings.applications.filter(
+    (application) => application !== 'gemini-cli' && application !== 'github-copilot',
+  );
+  return (
+    legacyApplications.length === legacyAutomaticApplications.length &&
+    legacyAutomaticApplications.every((application) => legacyApplications.includes(application))
+  );
+}
+
 export class NetworkSnapshots {
   private settings = defaultNetworkSettings;
   private initialized = false;
+  private recordingSinceMs = Date.now();
+  private readonly applicationApprovalTimes = new Map<string, number>();
   private lastError: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
@@ -42,6 +58,7 @@ export class NetworkSnapshots {
     private readonly store: NetworkSnapshotStore,
     private readonly reviewSnapshot?: (snapshot: NetworkSnapshot) => Promise<void>,
     private readonly pruneReviewHistory?: () => Promise<unknown>,
+    private readonly detectApplications?: () => Promise<readonly string[]>,
   ) {}
 
   start() {
@@ -69,9 +86,23 @@ export class NetworkSnapshots {
         available: this.collector.available,
         state: this.settings.state,
         applications: this.settings.applications,
+        scopeMode: this.settings.scopeMode ?? 'manual',
         retentionDays: this.settings.retentionDays,
         lastObservationAt: latest?.observedAt ?? null,
         lastError: this.lastError,
+      };
+    });
+  }
+
+  capturePermission(application: string) {
+    return this.serialize(async () => {
+      await this.loadSettings();
+      return {
+        recording:
+          this.collector.available &&
+          this.settings.state === 'recording' &&
+          this.settings.applications.includes(application),
+        sinceMs: this.applicationApprovalTimes.get(application) ?? this.recordingSinceMs,
       };
     });
   }
@@ -88,32 +119,21 @@ export class NetworkSnapshots {
         state: 'recording',
         applications: consent.applications,
         retentionDays: consent.retentionDays,
+        scopeMode: 'manual',
       });
     });
     this.sample();
   }
 
-  async approveDetectedApplications(
-    detectedApplications: readonly string[],
-    approvedAdditions: readonly string[],
-  ) {
+  async enableAutomatically() {
     await this.serialize(async () => {
       await this.loadSettings();
       this.requireWindows();
-      if (this.settings.state === 'disabled')
-        throw new NetworkControlError('Enable collection to approve the detected scope.');
-      const currentApplications = this.settings.applications;
-      const additions = detectedApplications.filter((name) => !currentApplications.includes(name));
-      if (
-        !additions.length ||
-        additions.length !== approvedAdditions.length ||
-        additions.some((name, index) => name !== approvedAdditions[index])
-      ) {
-        throw new NetworkControlError('Detected applications changed. Review the updated list.');
-      }
-      if (currentApplications.length + additions.length > maximumNetworkApplications)
-        throw new NetworkControlError('The approved applications exceed the collection limit.');
-      await this.save({ ...this.settings, applications: [...currentApplications, ...additions] });
+      if (!this.detectApplications)
+        throw new NetworkControlError('Automatic application detection is unavailable.');
+      if (this.settings.state !== 'disabled')
+        throw new NetworkControlError('Collection must be disabled before switching scope.');
+      await this.save({ ...this.settings, state: 'recording', scopeMode: 'automatic' });
     });
     this.sample();
   }
@@ -193,7 +213,7 @@ export class NetworkSnapshots {
     this.collection = this.collectOnce()
       .catch(() => {
         this.lastError =
-          'Network collection or storage is unavailable. Check Windows permissions and the approved applications.';
+          'Network collection or storage is unavailable. Check Windows permissions and the collection scope.';
       })
       .finally(() => {
         this.collection = undefined;
@@ -201,8 +221,12 @@ export class NetworkSnapshots {
   }
 
   private async collectOnce() {
-    const request = await this.serialize(async () => {
+    const shouldDetect = await this.serialize(async () => {
       await this.loadSettings();
+      return this.settings.state === 'recording' && this.settings.scopeMode === 'automatic';
+    });
+    const detected = shouldDetect ? await this.detectApplications?.() : undefined;
+    const request = await this.serialize(async () => {
       await this.store.prune(this.settings.retentionDays);
       try {
         await this.pruneReviewHistory?.();
@@ -210,6 +234,15 @@ export class NetworkSnapshots {
         this.lastError = 'Review history could not be pruned.';
       }
       if (!this.timer || this.settings.state !== 'recording') return undefined;
+      if (detected && this.settings.scopeMode === 'automatic') {
+        const applications = [...new Set([...this.settings.applications, ...detected])].slice(
+          0,
+          maximumNetworkApplications,
+        );
+        if (applications.length > this.settings.applications.length)
+          await this.save({ ...this.settings, applications });
+      }
+      if (!this.settings.applications.length) return undefined;
       this.abort = new AbortController();
       return { signal: this.abort.signal, applications: this.settings.applications };
     });
@@ -249,13 +282,30 @@ export class NetworkSnapshots {
   private async save(settings: NetworkSettings) {
     await this.store.saveSettings(settings);
     this.abort?.abort();
+    const now = Date.now();
+    if (settings.state !== this.settings.state) {
+      this.recordingSinceMs = now;
+      this.applicationApprovalTimes.clear();
+    } else {
+      for (const application of settings.applications) {
+        if (!this.settings.applications.includes(application))
+          this.applicationApprovalTimes.set(application, now);
+      }
+    }
     this.settings = settings;
     this.lastError = null;
   }
 
   private async loadSettings() {
     if (this.initialized || !this.collector.available) return;
-    this.settings = await this.store.readSettings();
+    const stored = await this.store.readSettings();
+    if (stored) {
+      this.settings = stored;
+      if (this.detectApplications && isLegacyAutomaticScope(stored))
+        await this.save({ ...stored, scopeMode: 'automatic' });
+    } else if (this.detectApplications) {
+      await this.save({ ...defaultNetworkSettings, state: 'recording', scopeMode: 'automatic' });
+    }
     this.initialized = true;
   }
 

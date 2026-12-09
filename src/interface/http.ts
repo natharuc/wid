@@ -23,6 +23,11 @@ import {
   type NetworkHttpOptions,
 } from './network-http.js';
 import type { NetworkMcpGateway } from './network-mcp.js';
+import {
+  aiCallTelemetryRouter,
+  type AiCallTelemetryHttpOptions,
+} from './ai-call-telemetry-http.js';
+import { telemetryPath } from '../infrastructure/ai-call-telemetry-access.js';
 
 export function createApp(options: {
   work: WorkService;
@@ -32,6 +37,7 @@ export function createApp(options: {
   onShutdown?: () => void;
   instanceId?: string;
   network?: NetworkHttpOptions;
+  aiCallTelemetry?: AiCallTelemetryHttpOptions;
 }) {
   const { work, settings, agents } = options;
   const app = express();
@@ -61,6 +67,8 @@ export function createApp(options: {
     next();
   });
   if (options.network) app.use('/api/network', networkRouter(options.network));
+  if (options.aiCallTelemetry)
+    app.use(telemetryPath, aiCallTelemetryRouter(options.aiCallTelemetry));
   app.use(express.json({ limit: '128kb' }));
   app.get('/health', (_req, res) =>
     res.json({ service: 'wid', version: VERSION, instanceId: options.instanceId }),

@@ -103,7 +103,7 @@ test(
         applications: ['fixture'],
         retentionDays: 1,
       });
-      assert.equal((await new NetworkFiles(directory).readSettings()).state, 'paused');
+      assert.equal((await new NetworkFiles(directory).readSettings())?.state, 'paused');
       const expired = Date.now() - 2 * 86_400_000;
       const expiredName = `snapshot-${expired}-${randomUUID()}.json`;
       await writeFile(join(directory, 'network', expiredName), '{}');

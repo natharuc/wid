@@ -1,0 +1,97 @@
+import { ArrowUpRight, TriangleAlert } from 'lucide-react';
+import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
+import type { ReportDays } from './NetworkReportTable';
+import { useNetworkReport } from './useNetworkReport';
+
+const numberFormat = new Intl.NumberFormat('en');
+
+export function formatCallCount(count: string | number) {
+  return numberFormat.format(typeof count === 'string' ? BigInt(count) : count);
+}
+
+export function networkCallAgentHash(id: string, days: ReportDays) {
+  return `#agent/${encodeURIComponent(id)}?days=${days}`;
+}
+
+export function NetworkCallCards({ days, revision }: { days: ReportDays; revision: string }) {
+  const report = useNetworkReport<{ agents: CallAgentSummary[] }>(
+    `call-agents?days=${days}`,
+    revision,
+  );
+  return (
+    <>
+      {report.loading && (
+        <p role="status" className="text-sm">
+          Loading calls…
+        </p>
+      )}
+      {report.failed && (
+        <div className="alert alert-warning alert-soft">
+          <p role="status">Could not refresh AI calls.</p>
+          <button type="button" className="btn btn-outline btn-sm" onClick={report.refresh}>
+            Retry AI calls
+          </button>
+        </div>
+      )}
+      {report.data?.agents.length === 0 && (
+        <p className="rounded-box border border-base-300 bg-base-100 p-4 text-sm text-base-content/70">
+          No AI agents detected.
+        </p>
+      )}
+      {report.data && report.data.agents.length > 0 && (
+        <ul
+          className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+          aria-label="AI agents"
+        >
+          {report.data.agents.map((agent) => (
+            <li key={agent.id}>
+              <a
+                href={networkCallAgentHash(agent.id, days)}
+                className="card h-full rounded-box border border-base-300 bg-base-100 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
+              >
+                <div className="card-body gap-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1.5">
+                      <h3 className="font-semibold wrap-anywhere">{agent.label}</h3>
+                      {agent.openRisks > 0 && (
+                        <span className="badge badge-warning badge-soft badge-sm w-fit gap-1">
+                          <TriangleAlert size={13} aria-hidden="true" />
+                          {formatCallCount(agent.openRisks)} open{' '}
+                          {agent.openRisks === 1 ? 'risk' : 'risks'}
+                        </span>
+                      )}
+                    </div>
+                    <ArrowUpRight
+                      size={16}
+                      aria-hidden="true"
+                      className="shrink-0 text-base-content/60"
+                    />
+                  </div>
+                  <CallTotal agent={agent} />
+                </div>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+export function CallTotal({ agent: { requests, requestBasis } }: { agent: CallAgentSummary }) {
+  if (requests === null) {
+    return (
+      <p className="text-sm text-base-content/70">
+        {requestBasis === 'ambiguous' ? 'Call reports may overlap' : 'No calls recorded'}
+      </p>
+    );
+  }
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2">
+      <strong className="font-mono text-2xl font-semibold tabular-nums wrap-anywhere">
+        {formatCallCount(requests)}
+      </strong>
+      <span className="text-sm text-base-content/70">{requests === '1' ? 'call' : 'calls'}</span>
+    </p>
+  );
+}

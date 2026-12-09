@@ -39,9 +39,15 @@ export const networkSettingsSchema = z
     state: z.enum(['disabled', 'paused', 'recording']),
     applications,
     retentionDays,
+    scopeMode: z.enum(['automatic', 'manual']).optional(),
   })
   .strict()
-  .refine((settings) => settings.state === 'disabled' || settings.applications.length > 0);
+  .refine(
+    (settings) =>
+      settings.scopeMode === 'automatic' ||
+      settings.state === 'disabled' ||
+      settings.applications.length > 0,
+  );
 
 export type NetworkSettings = z.infer<typeof networkSettingsSchema>;
 export const defaultNetworkSettings: NetworkSettings = {

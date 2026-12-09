@@ -22,12 +22,16 @@ function displayApplication(name: string) {
 
 export function NetworkCollectionStatus({ status }: { status: NetworkStatus }) {
   const recording = status.available && status.state === 'recording';
+  const waitingForApplications = recording && status.applications.length === 0;
+  let label = stateLabels[status.state];
+  if (waitingForApplications) label = 'Waiting for applications';
+  if (!status.available) label = 'Unavailable on this computer';
   return (
     <span
       role="status"
-      className={`badge ${recording ? 'badge-success badge-soft' : 'badge-outline'}`}
+      className={`badge ${recording && !waitingForApplications ? 'badge-success badge-soft' : 'badge-outline'}`}
     >
-      {status.available ? stateLabels[status.state] : 'Unavailable on this computer'}
+      {label}
     </span>
   );
 }
@@ -44,6 +48,9 @@ export function NetworkCollection({
   run: (command: NetworkCommand) => Promise<boolean>;
 }) {
   const recording = status.state === 'recording';
+  const disabled = status.state === 'disabled';
+  const automatic = status.scopeMode === 'automatic';
+  const applications = disabled ? status.suggestedApplications : status.applications;
   return (
     <section className="card bg-base-100 border border-base-300">
       <div className="card-body p-4 sm:p-6 gap-4">
@@ -52,9 +59,8 @@ export function NetworkCollection({
           <NetworkCollectionStatus status={status} />
         </div>
         <p className="text-sm text-base-content/70">
-          WID samples established TCP connections and local UDP endpoints for selected applications
-          in your Windows user session. Snapshots can miss short connections. Transfer sizes and
-          remote UDP destinations are unavailable from these samples.
+          WID samples established TCP connections and local UDP endpoints in your Windows user
+          session. Short connections may fall between samples.
         </p>
         <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
           <div>
@@ -86,98 +92,59 @@ export function NetworkCollection({
             {status.lastError}
           </p>
         )}
-        {status.available && status.state !== 'disabled' && (
-          <>
-            <dl className="text-sm">
-              <dt className="text-base-content/70">Selected applications</dt>
-              <dd className="font-medium break-words">
-                {status.applications.map(displayApplication).join(', ')}
-              </dd>
-            </dl>
+        {status.available && (
+          <section className="space-y-3 border-t border-base-300 pt-4">
+            <h4 className="text-sm font-medium">
+              {disabled ? 'Detected applications' : 'Applications in scope'}
+            </h4>
+            {applications.length ? (
+              <ul className="flex flex-wrap gap-2">
+                {applications.map((name) => (
+                  <li key={name} className="badge badge-outline">
+                    {displayApplication(name)}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-base-content/70">No supported applications detected.</p>
+            )}
+            <p className="text-sm text-base-content/70">
+              {disabled || automatic
+                ? 'Automatic collection includes supported agents as WID detects them.'
+                : 'Collection is limited to the applications selected in the CLI.'}
+            </p>
             <div className="card-actions">
               <button
-                className="btn btn-outline"
+                className={disabled ? 'btn btn-primary' : 'btn btn-outline'}
                 type="button"
                 disabled={busy}
-                onClick={() => void run({ action: recording ? 'pause' : 'resume', body: {} })}
+                onClick={() =>
+                  void run({
+                    action: disabled ? 'enable' : recording ? 'pause' : 'resume',
+                    body: {},
+                  })
+                }
               >
-                {recording ? 'Pause collection' : 'Resume selected applications'}
+                {disabled
+                  ? 'Enable automatic collection'
+                  : recording
+                    ? 'Pause collection'
+                    : 'Resume collection'}
               </button>
-              <button
-                className="btn btn-ghost"
-                type="button"
-                disabled={busy}
-                onClick={() => void run({ action: 'disable', body: {} })}
-              >
-                Disable collection
-              </button>
+              {!disabled && (
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run({ action: 'disable', body: {} })}
+                >
+                  Disable collection
+                </button>
+              )}
             </div>
-          </>
+          </section>
         )}
-        {status.available && <DetectedApplications status={status} busy={busy} run={run} />}
       </div>
-    </section>
-  );
-}
-
-function DetectedApplications({
-  status,
-  busy,
-  run,
-}: {
-  status: NetworkStatus;
-  busy: boolean;
-  run: (command: NetworkCommand) => Promise<boolean>;
-}) {
-  const enabling = status.state === 'disabled';
-  const detected = status.suggestedApplications;
-  const approved = new Set(status.applications);
-  const additions = detected.filter((application) => !approved.has(application));
-  const approve = () =>
-    void run({
-      action: enabling ? 'enable' : 'approve-applications',
-      body: { consent: true, expectedApplications: enabling ? detected : additions },
-    });
-  return (
-    <section className="space-y-3 border-t border-base-300 pt-4">
-      <h4 className="text-sm font-medium">Detected applications</h4>
-      {detected.length > 0 ? (
-        <ul className="flex flex-wrap gap-2" aria-label="Detected applications">
-          {detected.map((name) => {
-            const needsApproval = !enabling && !approved.has(name);
-            return (
-              <li
-                key={name}
-                className={`badge ${needsApproval ? 'badge-primary badge-soft' : 'badge-outline'}`}
-              >
-                {displayApplication(name)}
-                {needsApproval && ' · Approval needed'}
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="text-sm text-base-content/70">No supported applications detected.</p>
-      )}
-      {(enabling || additions.length > 0) && (
-        <>
-          {detected.length > 0 && (
-            <p className="text-sm text-base-content/70">
-              {enabling
-                ? 'Enable collection to approve local network sampling for the listed applications.'
-                : 'Approve local network sampling for the applications marked Approval needed.'}
-            </p>
-          )}
-          <button
-            className="btn btn-primary"
-            type="button"
-            onClick={approve}
-            disabled={busy || detected.length === 0}
-          >
-            {enabling ? 'Enable collection' : 'Approve detected applications'}
-          </button>
-        </>
-      )}
     </section>
   );
 }

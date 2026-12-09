@@ -1,0 +1,131 @@
+import { z } from 'zod';
+import { localDay } from '../domain/time.js';
+import {
+  readRequestCounterPoints,
+  telemetryAgents,
+  telemetrySources,
+  type TelemetryAgent,
+} from '../domain/ai-call-telemetry.js';
+import type { StoredUsageRecord } from '../domain/ai-usage.js';
+import { reportWindow } from './ai-reports.js';
+
+const decimal = z.string().regex(/^\d{1,30}$/);
+const cursorKey = z.string().regex(/^[a-f0-9]{64}$/);
+const dayKey = z.string().regex(/^\d{4}-\d\d-\d\d:(codex|gemini)$/);
+const maxCursors = 20_000;
+const maximumDelayMs = 24 * 60 * 60 * 1000;
+const nanosPerMillisecond = 1_000_000n;
+
+export const callTelemetryState = z.object({
+  version: z.literal(1),
+  cursors: z.record(cursorKey, z.object({ at: decimal, count: decimal })),
+  totals: z.record(dayKey, z.object({ requests: decimal, updatedAt: z.iso.datetime() })),
+});
+export type CallTelemetryState = z.infer<typeof callTelemetryState>;
+
+export interface CallTelemetryStore {
+  read(): Promise<CallTelemetryState>;
+  save(state: CallTelemetryState): Promise<void>;
+}
+
+export class AiCallTelemetry {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly store: CallTelemetryStore,
+    private readonly now = () => new Date(),
+  ) {}
+
+  ingest(agent: TelemetryAgent, body: unknown, timezone: string, sinceMs: number) {
+    const candidates = readRequestCounterPoints(agent, body);
+    return this.serialize(async () => {
+      const now = this.now();
+      const earliest = BigInt(now.getTime() - maximumDelayMs) * nanosPerMillisecond;
+      const latest = BigInt(now.getTime()) * nanosPerMillisecond;
+      const captureStart = BigInt(sinceMs) * nanosPerMillisecond;
+      const firstDay = reportWindow(90, timezone, now).firstDay;
+      const saved = await this.store.read();
+      const cursors = Object.fromEntries(
+        Object.entries(saved.cursors).filter(([, point]) => BigInt(point.at) >= earliest),
+      );
+      const totals = Object.fromEntries(
+        Object.entries(saved.totals).filter(([day]) => day.slice(0, 10) >= firstDay),
+      );
+      let updated = false;
+      let cursorCount = Object.keys(cursors).length;
+      for (const point of candidates) {
+        if (
+          point.observedAt < earliest ||
+          point.observedAt <= captureStart ||
+          point.observedAt > latest
+        )
+          continue;
+        const prior = cursors[point.key];
+        if (
+          prior &&
+          (point.observedAt <= BigInt(prior.at) ||
+            (point.cumulative && point.count < BigInt(prior.count)))
+        )
+          continue;
+        if (!prior && cursorCount >= maxCursors) continue;
+        const previous =
+          prior && BigInt(prior.at) >= captureStart ? BigInt(prior.count) : undefined;
+        const count =
+          point.cumulative && previous !== undefined
+            ? point.count - previous
+            : point.startedAt >= captureStart && point.startedAt >= earliest
+              ? point.count
+              : undefined;
+        cursors[point.key] = { at: point.observedAt.toString(), count: point.count.toString() };
+        if (!prior) cursorCount++;
+        updated = true;
+        if (count === undefined) continue;
+        const day = localDay(
+          new Date(Number(point.observedAt / nanosPerMillisecond)).toISOString(),
+          timezone,
+        );
+        const key = `${day}:${agent}`;
+        totals[key] = {
+          requests: (BigInt(totals[key]?.requests ?? '0') + count).toString(),
+          updatedAt: now.toISOString(),
+        };
+      }
+      if (updated) await this.store.save({ version: 1, cursors, totals });
+    });
+  }
+
+  usage(days: number, timezone: string): Promise<StoredUsageRecord[]> {
+    return this.serialize(async () => {
+      const { firstDay, lastDay } = reportWindow(days, timezone, this.now());
+      const { totals } = await this.store.read();
+      return Object.entries(totals).flatMap(([key, total]) => {
+        const [day, name] = key.split(':');
+        const agent = telemetryAgents.find((value) => value === name);
+        if (!agent || day < firstDay || day > lastDay) return [];
+        const { service, source, definition } = telemetrySources[agent];
+        return [
+          {
+            id: `wid-telemetry:${key}`,
+            day,
+            service,
+            source,
+            definition,
+            requests: total.requests,
+            recordedAt: total.updatedAt,
+            inputTokens: null,
+            outputTokens: null,
+            cacheTokens: null,
+            costMinor: null,
+            currency: null,
+          },
+        ];
+      });
+    });
+  }
+
+  private serialize<T>(action: () => Promise<T>) {
+    const pending = this.queue.then(action);
+    this.queue = pending.catch(() => {});
+    return pending;
+  }
+}

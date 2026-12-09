@@ -1,4 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
+import { NetworkCallCards } from './NetworkCallCards';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { useNetworkReport } from './useNetworkReport';
@@ -9,8 +10,6 @@ interface NetworkOverviewMetrics {
   socketObservations: number | null;
   observedApplications: number | null;
   observedDestinations: number | null;
-  reportedAiRequests: string | null;
-  reportingSources: number;
   openRisks: number | null;
   confirmedExposures: null;
   truncatedSnapshots: number;
@@ -39,24 +38,32 @@ export function NetworkOverview({
 }) {
   const report = useNetworkReport<NetworkOverviewMetrics>(`overview?days=${days}`, revision);
   return (
-    <section className="space-y-4" aria-labelledby="network-overview-heading">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6" id="network">
+      <section className="space-y-3" aria-labelledby="network-ai-calls-heading">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="network-ai-calls-heading" className="text-lg font-semibold">
+            AI calls
+          </h2>
+          <NetworkReportWindow value={days} onChange={onDaysChange} />
+        </div>
+        <NetworkCallCards days={days} revision={revision} />
+      </section>
+      <section className="space-y-4" aria-labelledby="network-overview-heading">
         <h2 id="network-overview-heading" className="text-lg font-semibold">
           Network overview
         </h2>
-        <NetworkReportWindow value={days} onChange={onDaysChange} />
-      </div>
-      {report.loading && <p role="status">Loading network overview…</p>}
-      {report.failed && (
-        <div className="alert alert-warning alert-soft">
-          <p role="status">Could not refresh the network overview.</p>
-          <button className="btn btn-outline btn-sm" type="button" onClick={report.refresh}>
-            Retry overview
-          </button>
-        </div>
-      )}
-      {report.data && <OverviewIndicators metrics={report.data} timezone={timezone} />}
-    </section>
+        {report.loading && <p role="status">Loading network overview…</p>}
+        {report.failed && (
+          <div className="alert alert-warning alert-soft">
+            <p role="status">Could not refresh the network overview.</p>
+            <button className="btn btn-outline btn-sm" type="button" onClick={report.refresh}>
+              Retry overview
+            </button>
+          </div>
+        )}
+        {report.data && <OverviewIndicators metrics={report.data} timezone={timezone} />}
+      </section>
+    </div>
   );
 }
 
@@ -67,21 +74,14 @@ function OverviewIndicators({
   metrics: NetworkOverviewMetrics;
   timezone: string;
 }) {
-  const reportingSources = metrics.reportingSources === 1 ? 'source' : 'sources';
   return (
     <>
-      <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+      <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
         <OverviewMetric label="Snapshots" value={metrics.snapshotCount} detail="Retained samples" />
         <OverviewMetric
           label="Observed sockets"
           value={metrics.socketObservations}
           detail="Socket observations across samples"
-        />
-        <OverviewMetric
-          label="Reported AI calls"
-          value={metrics.reportedAiRequests}
-          detail={`Imported reports · ${formatCount(metrics.reportingSources)} ${reportingSources}`}
-          href="#ai-usage"
         />
         <OverviewMetric
           label="Open risks"

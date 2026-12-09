@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import test from 'node:test';
+import express from 'express';
+import { parse as parseToml } from 'smol-toml';
+import { parse } from 'jsonc-parser';
+import { AiCallTelemetry, type CallTelemetryState } from '../src/application/ai-call-telemetry.js';
+import { aiCallTelemetryRouter } from '../src/interface/ai-call-telemetry-http.js';
+import {
+  telemetryKey,
+  telemetryKeyHeader,
+} from '../src/infrastructure/ai-call-telemetry-access.js';
+import { configureAgentTelemetry } from '../src/infrastructure/agent-telemetry-configuration.js';
+
+const clock = new Date('2026-12-09T03:15:00Z');
+const zone = 'America/Sao_Paulo';
+const nanos = (iso: string) => (BigInt(Date.parse(iso)) * 1_000_000n).toString();
+const at = (time: string) => `2026-12-09T${time}Z`;
+const attribute = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+
+function counters(metrics: unknown[], scope = 'codex') {
+  return {
+    resourceMetrics: [
+      {
+        resource: { attributes: [attribute('session.id', 'synthetic-private-session')] },
+        scopeMetrics: [{ scope: { name: scope }, metrics }],
+      },
+    ],
+  };
+}
+
+function codex(name: string, count: string, start = at('02:57:00'), end = at('02:59:00')) {
+  return {
+    name,
+    sum: {
+      aggregationTemporality: 'AGGREGATION_TEMPORALITY_DELTA',
+      isMonotonic: true,
+      dataPoints: [{ startTimeUnixNano: nanos(start), timeUnixNano: nanos(end), asInt: count }],
+    },
+  };
+}
+
+function gemini(count: string, end: string, name = 'gen_ai.client.operation.duration') {
+  return {
+    name,
+    histogram: {
+      aggregationTemporality: 2,
+      dataPoints: [
+        {
+          startTimeUnixNano: nanos(at('03:04:00')),
+          timeUnixNano: nanos(at(end)),
+          count,
+          attributes: [attribute('url.full', 'synthetic-proof-never-stored')],
+        },
+      ],
+    },
+  };
+}
+
+function fixture() {
+  let state: CallTelemetryState = { version: 1, cursors: {}, totals: {} };
+  const telemetry = new AiCallTelemetry(
+    {
+      async read() {
+        return state;
+      },
+      async save(saved) {
+        state = saved;
+      },
+    },
+    () => clock,
+  );
+  return { telemetry, state: () => state };
+}
+
+test('native totals count Codex attempts and reported Gemini operations once across retries and restarts', async () => {
+  const { telemetry, state } = fixture();
+  const captureStart = Date.parse(at('02:45:00'));
+  const sent = counters([
+    codex('codex.api_request', '165470'),
+    codex('codex.websocket.request', '7'),
+    codex('codex.tool.call', '300'),
+    codex('codex.websocket.event', '500'),
+  ]);
+  await Promise.all([
+    telemetry.ingest('codex', sent, zone, captureStart),
+    telemetry.ingest('codex', sent, zone, captureStart),
+  ]);
+  await telemetry.ingest(
+    'gemini',
+    counters([gemini('10', '03:05:00')], 'gemini-cli'),
+    zone,
+    captureStart,
+  );
+  const afterRestart = new AiCallTelemetry(
+    {
+      async read() {
+        return state();
+      },
+      async save(saved) {
+        Object.assign(state(), saved);
+      },
+    },
+    () => clock,
+  );
+  await afterRestart.ingest(
+    'gemini',
+    counters(
+      [gemini('14', '03:06:00'), gemini('800', '03:07:00', 'gemini_cli.api.request.count')],
+      'gemini-cli',
+    ),
+    zone,
+    captureStart,
+  );
+  const yesterdayAndToday = await afterRestart.usage(7, zone);
+  assert.deepEqual(
+    yesterdayAndToday.map(({ service, day, requests }) => ({ service, day, requests })),
+    [
+      { service: 'Codex', day: '2026-12-08', requests: '165477' },
+      { service: 'Gemini CLI', day: '2026-12-09', requests: '14' },
+    ],
+  );
+  assert.deepEqual(
+    (await afterRestart.usage(1, zone)).map(({ requests }) => requests),
+    ['14'],
+  );
+  assert.doesNotMatch(JSON.stringify(state()), /synthetic-private|proof-never-stored/);
+});
+
+test('resuming ignores accumulated requests from the paused interval', async () => {
+  const { telemetry } = fixture();
+  await telemetry.ingest(
+    'gemini',
+    counters([gemini('5', '03:05:00')]),
+    zone,
+    Date.parse(at('03:00:00')),
+  );
+  await telemetry.ingest(
+    'gemini',
+    counters([gemini('50', '03:10:00')]),
+    zone,
+    Date.parse(at('03:09:00')),
+  );
+  await telemetry.ingest(
+    'gemini',
+    counters([gemini('52', '03:11:00')]),
+    zone,
+    Date.parse(at('03:09:00')),
+  );
+  assert.equal((await telemetry.usage(1, zone))[0].requests, '7');
+});
+
+test('local telemetry authenticates before JSON, rejects logs and traces, and skips paused collection', async (t) => {
+  const { telemetry } = fixture();
+  const ownerKey = 'test-only-owner-key';
+  let recording = false;
+  const app = express().use(
+    '/telemetry',
+    aiCallTelemetryRouter({
+      telemetry,
+      key: async () => ownerKey,
+      timezone: async () => zone,
+      capturePermission: async () => ({ recording, sinceMs: Date.parse(at('02:45:00')) }),
+    }),
+  );
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((done) => {
+        server.close(() => done());
+      }),
+  );
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No fixture endpoint.');
+  const send = (path: string, body: string, token = telemetryKey(ownerKey, 'codex')) =>
+    fetch(`http://127.0.0.1:${address.port}/telemetry/codex/v1/${path}`, {
+      method: 'POST',
+      body,
+      headers: { 'Content-Type': 'application/json', [telemetryKeyHeader]: token },
+    });
+  assert.equal((await send('metrics', '{', telemetryKey(ownerKey, 'gemini'))).status, 401);
+  assert.equal((await send('logs', '{')).status, 404);
+  assert.equal((await send('traces', '{')).status, 404);
+  assert.equal((await send('metrics', '{')).status, 200);
+  recording = true;
+  assert.equal((await send('metrics', '{')).status, 400);
+  const body = JSON.stringify(
+    counters([codex('codex.api_request', '2', at('03:01:00'), at('03:02:00'))]),
+  );
+  assert.equal((await send('metrics', body)).status, 200);
+  assert.equal((await telemetry.usage(1, zone))[0].requests, '2');
+});
+
+test('agent configuration is automatic, local and preserves existing exporters and comments', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'wid-call-agent-fixture-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, '.codex'));
+  await mkdir(join(home, '.gemini'));
+  const codexPath = join(home, '.codex', 'config.toml');
+  const geminiPath = join(home, '.gemini', 'settings.json');
+  await writeFile(codexPath, '[otel] # user section\nexporter = "none"\n');
+  await writeFile(geminiPath, '{\n  // User settings\n  "theme": "dark"\n}\n');
+  const options = {
+    agents: [
+      { id: 'codex', detected: true },
+      { id: 'gemini', detected: true },
+    ],
+    port: 4321,
+    localOwnerKey: 'fixture-only-local-key',
+    home,
+  };
+  await configureAgentTelemetry(options);
+  const codexSettings = await readFile(codexPath, 'utf8');
+  const geminiSettings = await readFile(geminiPath, 'utf8');
+  assert.match(codexSettings, /# user section/);
+  assert.equal((parseToml(codexSettings).otel as Record<string, unknown>).exporter, 'none');
+  assert.match(codexSettings, /127\.0\.0\.1:4321\/api\/local-ai-telemetry\/codex\/v1\/metrics/);
+  assert.match(geminiSettings, /\/\/ User settings/);
+  assert.equal(parse(geminiSettings).telemetry.logPrompts, false);
+  assert.equal(parse(geminiSettings).telemetry.target, 'local');
+  assert.doesNotMatch(codexSettings + geminiSettings, /fixture-only-local-key/);
+  assert.deepEqual(await configureAgentTelemetry(options), []);
+  const userExporter = '[otel]\nmetrics_exporter = "none"\n';
+  const geminiOptOut = '{"telemetry":{"enabled":false}}\n';
+  await writeFile(codexPath, userExporter);
+  await writeFile(geminiPath, geminiOptOut);
+  assert.deepEqual(await configureAgentTelemetry(options), []);
+  assert.equal(await readFile(codexPath, 'utf8'), userExporter);
+  assert.equal(await readFile(geminiPath, 'utf8'), geminiOptOut);
+});

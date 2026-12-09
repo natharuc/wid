@@ -2,7 +2,6 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  defaultNetworkSettings,
   networkSettingsSchema,
   networkSnapshotLimit,
   networkSnapshotSchema,
@@ -61,12 +60,10 @@ export class NetworkFiles implements NetworkSnapshotStore {
     return key !== undefined && timingSafeEqual(Buffer.from(submitted), Buffer.from(key));
   }
 
-  async readSettings(): Promise<NetworkSettings> {
-    if (!(await this.getAccessKey())) return defaultNetworkSettings;
+  async readSettings(): Promise<NetworkSettings | undefined> {
+    if (!(await this.getAccessKey())) return undefined;
     const content = await optionalRegularFile(this.path('settings.json'), 4096);
-    return content === undefined
-      ? defaultNetworkSettings
-      : networkSettingsSchema.parse(JSON.parse(content));
+    return content === undefined ? undefined : networkSettingsSchema.parse(JSON.parse(content));
   }
 
   async saveSettings(settings: NetworkSettings) {

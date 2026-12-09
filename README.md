@@ -88,7 +88,7 @@ npm install -g github:natharuc/wid
 
 ## Network snapshots and local text checks
 
-On Windows, open **Network** from a browser running in your Windows session. The dashboard shows observed sockets, samples, reported AI calls, open risks and whether confirmed exposures are known. Open **Network settings** and select **Enable collection** to authorize the detected applications. If collection is already set up, **Approve detected applications** adds the new detections to your selection. The CLI also supports an explicit application scope:
+On Windows, WID starts local collection for recognized agents when the service starts for the first time. **Network** shows their recorded call totals and open findings. Select an agent for its usage and findings. **Network settings** contains pause, resume and disable controls. The CLI also supports an explicit application scope:
 
 ```sh
 wid network status
@@ -102,7 +102,7 @@ wid network purge --confirm
 
 Use `--application` once per process name. Disable to approve a different scope. Pause and disable survive a restart. The dashboard shows sampled TCP connections, local UDP endpoints, partial attribution and AI catalog hints based on exact process names. Sampling occurs once per minute. WID retains up to 240 snapshots, each capped at 250 rows, within the selected one-to-seven-day retention window. Continuous collection fills the count limit in approximately four hours. Export contains daily observation counts by application and protocol without socket addresses or ports. Deleting snapshots requires pause or disable and applies only to network data.
 
-**AI Usage** separates catalog observations from explicitly imported aggregates. **Data Protection** presents report-only findings and checks text or a UTF-8 file you deliberately submit in the unlocked view. On any supported platform, `wid security check` accepts UTF-8 text through stdin (maximum 64 KiB). Results contain categories, rule IDs, counts and confidence in the match. Submitted text and matches are transient. Review possible matches before sharing. See [scope, storage, and known coverage gaps](docs/network-snapshots.md).
+WID configures local request metrics for Codex and Gemini CLI when there is no existing conflicting telemetry configuration. Running agents start reporting in a new process. Copilot network observations are available separately from its request counts. **AI Usage** also displays imported aggregates. **Data Protection** presents metadata findings and checks text or a UTF-8 file you submit. On any supported platform, `wid security check` accepts UTF-8 text through stdin (maximum 64 KiB). Submitted text and matches are transient. See [scope, storage, and coverage](docs/network-snapshots.md).
 
 ## Work summaries and evidence
 
@@ -307,7 +307,7 @@ Disabling Claude also removes this installation's hook. The hook never records r
 
 The default directory is `%LOCALAPPDATA%/wid` on Windows and `~/.local/share/wid` on other platforms. It contains `settings.json`, the `postgres/` database, and a lock for the active process. Change it with `WID_DATA_DIR` or `--data-dir` (use the same directory for commands and agents).
 
-- No external telemetry, conversation import, screenshots, or automatic uploads. Windows socket snapshots require explicit local consent and stay in separate owner-restricted local files.
+- No external telemetry, conversation import, screenshots, or automatic uploads. Windows socket snapshots and local request counters stay in separate owner-restricted files.
 - Record work summaries, never complete prompts, credentials, or sensitive data.
 - The database and configuration files are local; protect access to your account and disk. There is no application-level encryption or authentication between processes on the same user/machine.
 - HTTP restricts host and origin to localhost and requires a dedicated header for API mutations. External sites receive no CORS access.

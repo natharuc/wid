@@ -15,6 +15,7 @@ import { createApp } from '../src/interface/http.js';
 import { NetworkBrowserSessions } from '../src/interface/network-browser-sessions.js';
 import {
   defaultNetworkSettings,
+  networkSnapshotIntervalMs,
   type NetworkCollection,
   type NetworkSettings,
   type NetworkSnapshot,
@@ -56,7 +57,7 @@ class InMemorySnapshotStore implements NetworkSnapshotStore {
   readonly snapshots: NetworkSnapshot[] = [];
   readonly snapshotWritten = deferred<{ snapshot: NetworkSnapshot; retentionDays: number }>();
 
-  constructor(private settings: NetworkSettings = defaultNetworkSettings) {}
+  constructor(private settings?: NetworkSettings) {}
 
   async readSettings() {
     return this.settings;
@@ -83,7 +84,7 @@ class InMemorySnapshotStore implements NetworkSnapshotStore {
 }
 
 test(
-  'collection requires affirmative consent and persists only observations within its scope',
+  'manual collection requires affirmative consent and persists only observations within its scope',
   { timeout: 5000 },
   async (t) => {
     const store = new InMemorySnapshotStore();
@@ -122,6 +123,110 @@ test(
     assert.equal((await network.status()).lastObservationAt, sample.observedAt);
   },
 );
+
+test('a fresh automatic scope starts without a form and adds newly detected agents', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const store = new InMemorySnapshotStore();
+  const requests: string[][] = [];
+  let detected: string[] = [];
+  const network = new NetworkSnapshots(
+    {
+      available: true,
+      async collect(applications) {
+        requests.push([...applications]);
+        return { ...sample, rows: [{ ...sample.rows[0], application: 'unrecognized' }] };
+      },
+    },
+    store,
+    undefined,
+    undefined,
+    async () => detected,
+  );
+  network.start();
+  t.after(() => network.close());
+  await setImmediate();
+  assert.deepEqual(await store.readSettings(), {
+    ...defaultNetworkSettings,
+    state: 'recording',
+    scopeMode: 'automatic',
+  });
+  assert.deepEqual(requests, []);
+  assert.equal((await network.capturePermission('codex')).recording, false);
+
+  detected = ['codex'];
+  t.mock.timers.tick(networkSnapshotIntervalMs);
+  await store.snapshotWritten.promise;
+  assert.equal((await network.capturePermission('codex')).recording, true);
+  assert.equal((await network.capturePermission('gemini-cli')).recording, false);
+  assert.deepEqual(store.snapshots[0].rows, []);
+
+  await network.changeState('pause');
+  const paused = await network.capturePermission('codex');
+  assert.equal(paused.recording, false);
+  detected = ['gemini-cli', 'github-copilot'];
+  t.mock.timers.tick(networkSnapshotIntervalMs);
+  await setImmediate();
+  assert.deepEqual(requests, [['codex']]);
+  assert.deepEqual((await network.status()).applications, ['codex']);
+
+  await network.changeState('resume');
+  await setImmediate();
+  assert.deepEqual(requests, [['codex'], ['codex', 'gemini-cli', 'github-copilot']]);
+  const permission = await network.capturePermission('gemini-cli');
+  assert.equal(permission.recording, true);
+  assert.ok(permission.sinceMs >= paused.sinceMs);
+  assert.equal((await network.capturePermission('unrecognized')).recording, false);
+});
+
+test('old automatic defaults migrate while explicit stops and manual scopes are preserved', async (t) => {
+  const olderApplications = ['claude', 'codex', 'cursor', 'opencode', 'opencode-cli'];
+  const legacy = {
+    ...defaultNetworkSettings,
+    state: 'recording' as const,
+    applications: olderApplications,
+  };
+  const cases: { settings: NetworkSettings; shouldDetect: boolean; sampled: string[][] }[] = [
+    { settings: legacy, shouldDetect: true, sampled: [[...olderApplications, 'gemini-cli']] },
+    { settings: { ...legacy, state: 'paused' }, shouldDetect: false, sampled: [] },
+    { settings: defaultNetworkSettings, shouldDetect: false, sampled: [] },
+    {
+      settings: { ...legacy, scopeMode: 'manual' },
+      shouldDetect: false,
+      sampled: [olderApplications],
+    },
+    { settings: { ...legacy, applications: ['codex'] }, shouldDetect: false, sampled: [['codex']] },
+  ];
+  for (const { settings, shouldDetect, sampled } of cases) {
+    const store = new InMemorySnapshotStore(settings);
+    const requests: string[][] = [];
+    let detections = 0;
+    const network = new NetworkSnapshots(
+      {
+        available: true,
+        async collect(applications) {
+          requests.push([...applications]);
+          return sample;
+        },
+      },
+      store,
+      undefined,
+      undefined,
+      async () => {
+        detections++;
+        return ['gemini-cli'];
+      },
+    );
+    t.after(() => network.close());
+    network.start();
+    await setImmediate();
+    assert.equal(detections, shouldDetect ? 1 : 0);
+    assert.deepEqual(requests, sampled);
+    assert.deepEqual(
+      await store.readSettings(),
+      shouldDetect ? { ...settings, applications: sampled[0], scopeMode: 'automatic' } : settings,
+    );
+  }
+});
 
 test(
   'malformed collector records are discarded without exposing the submitted value',
@@ -209,7 +314,7 @@ test(
   'network HTTP requires its own key and exports aggregate observations without IPs or ports',
   { timeout: 5000 },
   async (t) => {
-    const store = new InMemorySnapshotStore();
+    const store = new InMemorySnapshotStore(defaultNetworkSettings);
     await store.append(
       {
         ...sample,
@@ -220,6 +325,7 @@ test(
       },
       1,
     );
+    const suggestions = ['codex'];
     const network = new NetworkSnapshots(
       {
         available: true,
@@ -228,6 +334,9 @@ test(
         },
       },
       store,
+      undefined,
+      undefined,
+      async () => suggestions,
     );
     const unrelatedJournalCall = async () => {
       throw new Error('Unexpected journal access');
@@ -236,7 +345,6 @@ test(
     let now = Date.parse('2026-12-09T14:00:00.000Z');
     let peerOwned = false;
     let proofCount = 0;
-    let suggestions = ['codex'];
     const browserSessions = new NetworkBrowserSessions(
       async () => {
         proofCount++;
@@ -380,53 +488,37 @@ test(
       401,
     );
 
-    const enable = (body: unknown) =>
-      fetch(`${endpoint}/enable`, {
+    const updateCollection = (
+      action: 'enable' | 'disable',
+      body: unknown,
+      requestHeaders: Record<string, string> = browserHeaders,
+    ) =>
+      fetch(`${endpoint}/${action}`, {
         method: 'POST',
-        headers: { ...purgeHeaders, ...browserHeaders },
+        headers: { ...purgeHeaders, ...requestHeaders },
         body: JSON.stringify(body),
       });
-    assert.equal((await enable({ applications: ['node'], consent: true })).status, 400);
-    suggestions = ['claude', 'codex'];
-    assert.equal((await enable({ expectedApplications: ['codex'], consent: true })).status, 409);
-    assert.equal((await store.readSettings()).state, 'disabled');
-    assert.equal((await enable({ expectedApplications: suggestions, consent: true })).status, 204);
-    assert.deepEqual((await store.readSettings()).applications, suggestions);
-    const approveApplications = (
-      expectedApplications: string[],
-      headers: Record<string, string> = browserHeaders,
-    ) =>
-      fetch(`${endpoint}/approve-applications`, {
-        method: 'POST',
-        headers: { ...purgeHeaders, ...headers },
-        body: JSON.stringify({ expectedApplications, consent: true }),
-      });
-    suggestions = ['codex', 'gemini-cli', 'github-copilot'];
-    const recordingStatus = await fetch(`${endpoint}/status`, { headers: browserHeaders });
-    assert.deepEqual((await recordingStatus.json()).suggestedApplications, suggestions);
-    const additions = ['gemini-cli', 'github-copilot'];
-    assert.equal((await approveApplications(additions, {})).status, 401);
-    assert.equal((await approveApplications(['gemini-cli'])).status, 409);
-    assert.deepEqual((await store.readSettings()).applications, ['claude', 'codex']);
-    assert.equal((await approveApplications(additions)).status, 204);
-    assert.equal((await approveApplications(additions)).status, 409);
+    assert.equal((await updateCollection('enable', {}, {})).status, 401);
+    assert.equal((await updateCollection('enable', { applications: ['node'] })).status, 400);
+    assert.equal((await store.readSettings())?.state, 'disabled');
+    assert.equal((await updateCollection('enable', {})).status, 204);
     assert.deepEqual(await store.readSettings(), {
-      version: 1,
+      ...defaultNetworkSettings,
       state: 'recording',
-      applications: ['claude', 'codex', ...additions],
-      retentionDays: 1,
+      scopeMode: 'automatic',
     });
-
-    await network.changeState('pause');
-    suggestions = [...suggestions, 'opencode'];
-    assert.equal((await approveApplications(['opencode'])).status, 204);
-    assert.equal((await store.readSettings()).state, 'paused');
-    assert.deepEqual((await store.readSettings()).applications, [
-      'claude',
-      'codex',
-      ...additions,
-      'opencode',
-    ]);
+    assert.equal((await updateCollection('disable', {})).status, 204);
+    assert.equal(
+      (await updateCollection('enable', { applications: ['ollama'], consent: true }, headers))
+        .status,
+      204,
+    );
+    assert.deepEqual(await store.readSettings(), {
+      ...defaultNetworkSettings,
+      state: 'recording',
+      scopeMode: 'manual',
+      applications: ['ollama'],
+    });
     now += 31 * 60_000;
     assert.equal((await fetch(`${endpoint}/status`, { headers: browserHeaders })).status, 401);
   },
