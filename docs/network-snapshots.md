@@ -68,6 +68,22 @@ Aggregate MCP tools are disabled until the owner grants them to a specific enabl
 
 The voluntary check accepts text deliberately submitted through the local form, a user-selected UTF-8 file, or CLI stdin. It returns category, detector ID, confidence and count for supported credential shapes, checksummed CPF/CNPJ, email, formatted Brazilian telephone and possible payment card patterns. It stores neither input nor results, makes no external calls, and does not inspect background files, clipboard, browser sessions or traffic. Categories can overlap, formats have false positives and false negatives, and a match gives no evidence of transmission.
 
+### Prompt content alerts
+
+`wid security codex alert` registers a command for the official Codex `UserPromptSubmit` hook in the current user's `hooks.json`. Codex requires a review in Settings → Hooks or `/hooks`. `wid security claude alert` registers the equivalent PowerShell hook in Claude Code's user settings. Other hooks are preserved and conflicting WID entries are refused. WID reads each agent's mode on every submission. The modes operate independently of socket collection.
+
+| Mode | Action |
+| --- | --- |
+| `off` (default) | Skip prompt checks. Retained alert metadata remains available. |
+| `alert` | Warn when the scanner finds a match and record a local alert. |
+| `block-critical` | Return a block decision for credential or private-key matches and warn on other matches. |
+
+The scanner checks up to 64 KiB of prompt text in memory. Critical alerts cover private keys, credentials, bearer headers and labeled one-time codes. High alerts cover possible card numbers, CPF, labeled identity documents and bank details, labeled health information, and confidentiality markings. Medium alerts cover email, phone, CNPJ and language-marked code fences. These are deterministic detectors for supported formats and labels. They can miss sensitive data written in other formats or described without a recognized label.
+
+Coverage is limited to prompt text provided by local Codex and local Claude Code. Claude Chat, cloud Code sessions, attachments, browser messages and full model requests are outside these hooks. Network snapshots provide connection metadata. Prompt findings show possible exposure before sending. Connection notices cover network policy and destinations. Neither observation verifies what a provider received.
+
+The hook sends the agent, rule IDs, counts, an optional recognized CPF context, and the decision to the local owner-authenticated server. For example, a checksum-valid CPF preceded by “My CPF is” can appear as “My CPF is [redacted]”. A CPF-labeled value with invalid check digits appears as a medium-severity possible CPF and is masked too. The server accepts a fixed metadata schema without a free-text preview or original prompt field. It timestamps alerts and retains up to 128 for up to 90 days in the protected Network directory. The alerts page and redacted security export show the retained results. Network purge removes them. If the server is unavailable, the hook still returns its locally computed warning or block decision. The client handles any request to block. See [Codex hooks and trust](https://learn.chatgpt.com/docs/hooks) and [Claude Code prompt hooks](https://code.claude.com/docs/en/hooks#userpromptsubmit).
+
 ## Deferred capabilities
 
 The separate [ETW feasibility probe](../native/windows-etw/README.md) successfully consumed one synthetic scoped EventSource event with zero losses on Windows build 26300. The same limited token was denied by the kernel-network provider with `0x80070005`. Sysmon's operational log was absent on this machine. This install uses the validated snapshot source. Continuous ETW capture, byte totals, DNS and flow lifecycle correlation, complete provider coverage, and long-running validation across a Windows build matrix remain in the epic.

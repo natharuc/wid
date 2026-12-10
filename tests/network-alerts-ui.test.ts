@@ -50,8 +50,8 @@ test('agent alert groups count open findings and preserve their evidence in coll
   });
   const markup = renderFindings([...policyAlerts, ...addressAlerts, reviewed]);
 
-  assert.match(markup, />6 alerts</);
-  assert.match(markup, />3 alerts</);
+  assert.match(markup, />6 observations</);
+  assert.match(markup, />3 observations</);
   assert.equal(markup.match(/<details(?:\s|>)/g)?.length, 2);
   assert.doesNotMatch(markup, /<details[^>]*\sopen(?:\s|=|>)/);
   assert.match(markup, /<time dateTime="2026-12-09T12:00:00.000Z"/i);

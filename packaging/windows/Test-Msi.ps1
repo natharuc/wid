@@ -1,0 +1,42 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string] $MsiPath)
+
+$ErrorActionPreference = 'Stop'
+$package = (Resolve-Path -LiteralPath $MsiPath).ProviderPath
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$database = $installer.OpenDatabase($package, 0)
+
+function Read-MsiValue([string] $query) {
+    $view = $database.OpenView($query)
+    try {
+        [void]$view.Execute()
+        $record = $view.Fetch()
+        if ($null -ne $record) { return [string]$record.StringData(1) }
+    } finally { [void]$view.Close() }
+}
+
+$version = Read-MsiValue "SELECT Value FROM Property WHERE Property='ProductVersion'"
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'The MSI version is missing.' }
+if ((Read-MsiValue "SELECT Name FROM ServiceInstall WHERE Name='WID'") -ne 'WID') {
+    throw 'The WID Windows service is missing.'
+}
+if ((Read-MsiValue "SELECT Name FROM ServiceControl WHERE Name='WID'") -ne 'WID') {
+    throw 'Lifecycle controls for the WID service are missing.'
+}
+if ((Read-MsiValue "SELECT Value FROM Property WHERE Property='UpgradeCode'") -ne '{9C78B6DD-06D1-411A-9BEC-AA74BCA2937F}') {
+    throw 'The WID upgrade identity is missing or changed.'
+}
+
+$extraction = Join-Path (Split-Path -Parent $package) 'administrative-image'
+if (Test-Path -LiteralPath $extraction) { throw 'The administrative image path is already in use.' }
+$windowsInstaller = Join-Path $env:WINDIR 'System32\msiexec.exe'
+$extracted = Start-Process -FilePath $windowsInstaller -ArgumentList @('/a',"`"$package`"","TARGETDIR=`"$extraction`"",'/qn') -WindowStyle Hidden -Wait -PassThru
+if ($extracted.ExitCode -ne 0) { throw "MSI administrative extraction failed ($($extracted.ExitCode))." }
+$service = @(Get-ChildItem -LiteralPath $extraction -Recurse -Filter 'Wid.Service.exe')
+if ($service.Count -ne 1) { throw 'The service executable was not packaged exactly once.' }
+$application = Join-Path $service[0].DirectoryName 'app\dist\server\cli.js'
+$node = Join-Path $service[0].DirectoryName 'runtime\node.exe'
+if ((& $node $application --version) -ne $version -or $LASTEXITCODE -ne 0) {
+    throw 'The packaged Node runtime cannot load the expected WID application.'
+}
+Write-Output "Verified WID MSI $version, service registration tables, and extracted application."

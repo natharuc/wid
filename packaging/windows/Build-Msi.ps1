@@ -1,0 +1,56 @@
+[CmdletBinding()]
+param(
+    [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts\windows'),
+    [ValidatePattern('^(unsigned|[A-Fa-f0-9]{64})$')]
+    [string] $PublisherSha256 = 'unsigned'
+)
+
+$ErrorActionPreference = 'Stop'
+$repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
+$version = (Get-Content -LiteralPath (Join-Path $repository 'package.json') -Raw | ConvertFrom-Json).version
+if ($version -notmatch '^\d{1,3}\.\d{1,3}\.\d{1,5}$') {
+    throw 'Windows packages require a three-part release version.'
+}
+$node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$wix = (Get-Command wix.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$output = [IO.Path]::GetFullPath($OutputDirectory)
+$payload = Join-Path $output 'payload'
+if (Test-Path -LiteralPath $payload) { throw "Windows build folder already exists: $payload" }
+$app = New-Item -ItemType Directory -Path (Join-Path $payload 'app')
+$runtime = New-Item -ItemType Directory -Path (Join-Path $payload 'runtime')
+
+Push-Location $repository
+try {
+    foreach ($manifest in @('package.json', 'package-lock.json', 'LICENSE')) {
+        Copy-Item -LiteralPath (Join-Path $repository $manifest) -Destination $app.FullName
+    }
+    $compiled = New-Item -ItemType Directory -Path (Join-Path $app.FullName 'dist')
+    foreach ($target in @('server', 'web')) {
+        Copy-Item -LiteralPath (Join-Path $repository "dist\$target") -Destination $compiled.FullName -Recurse
+    }
+    npm ci --prefix $app.FullName --omit=dev --ignore-scripts --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'The production npm dependencies could not be installed.' }
+    $nativePath = Join-Path $repository 'native\windows-service'
+    $nativeSources = @(Get-ChildItem -LiteralPath $nativePath -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+    $service = Join-Path $payload 'Wid.Service.exe'
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "/out:$service" $nativeSources
+    if ($LASTEXITCODE -ne 0) { throw 'Windows service compilation failed.' }
+    Copy-Item -LiteralPath $node -Destination (Join-Path $runtime.FullName 'node.exe')
+    $nodeVersion = & $node --version
+    if ($nodeVersion -notmatch '^v\d+\.\d+\.\d+$') { throw 'Only official Node.js release versions can be packaged.' }
+    $nodeLicense = Join-Path (Split-Path -Parent $node) 'LICENSE'
+    if (Test-Path -LiteralPath $nodeLicense -PathType Leaf) {
+        Copy-Item -LiteralPath $nodeLicense -Destination $runtime.FullName
+    } else {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -OutFile (Join-Path $runtime.FullName 'LICENSE') -TimeoutSec 30
+    }
+    $launcherSource = Join-Path $app.FullName 'dist\server\cli.js'
+    if (!(Test-Path -LiteralPath $launcherSource -PathType Leaf)) { throw 'Packaged WID entry point is missing.' }
+    $msi = Join-Path $output 'wid-windows-x64.msi'
+    & $wix build -arch x64 -ext WixToolset.Util.wixext/6.0.2 -d "Version=$version" -d "Payload=$payload" -d "PublisherSha256=$PublisherSha256" (Join-Path $PSScriptRoot 'Wid.wxs') -o $msi
+    if ($LASTEXITCODE -ne 0) { throw 'MSI build failed.' }
+    Write-Output $msi
+} finally {
+    Pop-Location
+}

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Download } from 'lucide-react';
 import type { NetworkFinding } from '../src/domain/network-risk';
 import { LocalProtectionCheck } from './LocalProtectionCheck';
+import { ContentAlerts } from './ContentAlerts';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { networkFindingCopy } from './network-finding-copy';
 import { networkPageHref } from './network-routes';
@@ -26,8 +27,8 @@ type ProtectionPage = 'protection' | 'alerts' | 'policy' | 'check';
 const protectionDestinations = [
   {
     page: 'alerts',
-    label: 'Network alerts',
-    description: 'Review connection alerts and their supporting observations.',
+    label: 'Alerts',
+    description: 'Review sensitive content matches and connection alerts.',
   },
   {
     page: 'check',
@@ -64,7 +65,14 @@ export function DataProtectionView({
         Data protection
       </NetworkLink>
       {page === 'alerts' && (
-        <ProtectionFindings timezone={timezone} days={days} onDaysChange={onDaysChange} />
+        <>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 className="text-xl font-semibold">Alerts</h2>
+            <NetworkReportWindow value={days} onChange={onDaysChange} />
+          </div>
+          <ContentAlerts timezone={timezone} days={days} />
+          <ProtectionFindings timezone={timezone} days={days} />
+        </>
       )}
       {page === 'policy' && <ProtectionRules />}
       {page === 'check' && <LocalProtectionCheck />}
@@ -101,15 +109,7 @@ function ProtectionNavigation({ days }: { days: ReportDays }) {
   );
 }
 
-function ProtectionFindings({
-  timezone,
-  days,
-  onDaysChange,
-}: {
-  timezone: string;
-  days: ReportDays;
-  onDaysChange: (days: ReportDays) => void;
-}) {
+function ProtectionFindings({ timezone, days }: { timezone: string; days: ReportDays }) {
   const [status, setStatus] = useState<ReviewStatus | ''>('');
   const report = useNetworkReport<{ findings: NetworkFinding[] }>(
     `findings?limit=256&days=${days}`,
@@ -127,15 +127,13 @@ function ProtectionFindings({
   return (
     <section className="space-y-3" aria-labelledby="network-alerts-heading">
       <h2 className="text-xl font-semibold" id="network-alerts-heading">
-        Network alerts
+        Connection notices
       </h2>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-sm text-base-content/70">
-          Alerts flag network connections and local policy decisions. Identifying shared data
-          requires evidence of its contents.
+          Connection notices show new destinations and network policy flags.
         </p>
         <div className="flex flex-wrap items-end gap-2">
-          <NetworkReportWindow value={days} onChange={onDaysChange} />
           <label className="fieldset">
             <span className="fieldset-legend">Review state</span>
             <select

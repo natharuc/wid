@@ -1,0 +1,85 @@
+name: Windows MSI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version 6.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add --global WixToolset.Util.wixext/6.0.2
+      - name: Build and validate Windows MSI
+        shell: pwsh
+        run: |
+          ./packaging/windows/Build-Msi.ps1
+          ./packaging/windows/Test-Msi.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
+          ./packaging/windows/Test-ServiceInstall.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wid-windows-x64-build
+          path: artifacts/windows/wid-windows-x64.msi
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: windows-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: |
+          dotnet tool install --global wix --version 6.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add --global WixToolset.Util.wixext/6.0.2
+      - name: Build, sign and verify official MSI
+        shell: pwsh
+        env:
+          WID_SIGNING_PFX: ${{ secrets.WID_SIGNING_PFX }}
+          WID_SIGNING_PASSWORD: ${{ secrets.WID_SIGNING_PASSWORD }}
+          WID_RELEASE_TAG: ${{ github.ref_name }}
+        run: ./packaging/windows/Sign-Release.ps1
+      - name: Publish signed Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WID_RELEASE_TAG: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          gh release create $env:WID_RELEASE_TAG --verify-tag --generate-notes --repo $env:GITHUB_REPOSITORY ./artifacts/windows/wid-windows-x64.msi ./artifacts/windows/wid.tgz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

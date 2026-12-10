@@ -1,7 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import type { NetworkFinding } from '../src/domain/network-risk';
 import { formatCallCount } from './NetworkCallCards';
-import { NetworkReportTable } from './NetworkReportTable';
+import { NetworkReportTable, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkFindingCopy } from './network-finding-copy';
 import { networkPageHref } from './network-routes';
@@ -19,9 +19,11 @@ const findingOrder: readonly FindingRule[] = [
 export function AgentNetworkFindings({
   findings,
   timezone,
+  days = 1,
 }: {
   findings: readonly NetworkFinding[];
   timezone: string;
+  days?: ReportDays;
 }) {
   const openFindings = findings.filter(({ status }) => status === 'open');
   return (
@@ -32,16 +34,16 @@ export function AgentNetworkFindings({
       <div className="card-body gap-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <h3 className="card-title text-base" id="agent-network-alerts">
-            Open network alerts
+            Connection notices
           </h3>
           {openFindings.length > 0 && (
-            <NetworkLink href={networkPageHref('alerts')} className="link link-hover text-sm">
-              Review in Data Protection
+            <NetworkLink href={networkPageHref('alerts', days)} className="link link-hover text-sm">
+              Review notices
             </NetworkLink>
           )}
         </div>
         {openFindings.length === 0 ? (
-          <p className="text-sm text-base-content/70">No open network alerts in this period.</p>
+          <p className="text-sm text-base-content/70">No open connection notices in this period.</p>
         ) : (
           <ul className="divide-y divide-base-300 border-t border-base-300">
             {findingOrder.map((rule) => {
@@ -76,7 +78,8 @@ function FindingGroup({
       <div className="flex flex-wrap items-baseline gap-2">
         <h4 className="font-medium">{copy.label}</h4>
         <span className="badge badge-sm badge-ghost tabular-nums">
-          {formatCallCount(findings.length)} {findings.length === 1 ? 'alert' : 'alerts'}
+          {formatCallCount(findings.length)}{' '}
+          {findings.length === 1 ? 'observation' : 'observations'}
         </span>
         <span
           className={`badge badge-sm capitalize ${severity === 'medium' ? 'badge-soft badge-warning' : 'badge-outline'}`}

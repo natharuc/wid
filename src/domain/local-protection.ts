@@ -1,5 +1,18 @@
 export interface LocalProtectionFinding {
-  category: 'private_key' | 'credential' | 'cpf' | 'cnpj' | 'email' | 'phone' | 'payment_card';
+  category:
+    | 'private_key'
+    | 'credential'
+    | 'cpf'
+    | 'possible_cpf'
+    | 'cnpj'
+    | 'email'
+    | 'phone'
+    | 'payment_card'
+    | 'identity_document'
+    | 'bank_details'
+    | 'health_data'
+    | 'confidential_document'
+    | 'source_code';
   ruleId: string;
   confidence: 'medium' | 'high';
   count: number;
@@ -27,6 +40,11 @@ function validCpf(candidate: string) {
   const second = modulo11Digit(`${base}${first}`, (index) => 11 - index);
   return digits.endsWith(`${first}${second}`);
 }
+
+const cpfLabel = /(?<=\bCPF\b[^\r\n\d.!?;]{0,48})/;
+const flexibleCpf = /(?<![\w.-])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?![\w-])/;
+const labelledCpfCandidate = cpfLabel.source + flexibleCpf.source;
+const formattedCpf = /(?<!\w)\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w-])/;
 
 function cnpjDigit(characters: string) {
   return modulo11Digit(characters, (index) => 2 + ((characters.length - 1 - index) % 8));
@@ -74,11 +92,48 @@ const contentRules: readonly ContentRule[] = [
     candidates: /(?<!\w)(?:gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{40,192})(?!\w)/g,
   },
   {
+    category: 'credential',
+    ruleId: 'google-api-key-shape-v1',
+    confidence: 'high',
+    candidates: /(?<![\w-])AIza[a-zA-Z0-9_-]{35}(?![\w-])/g,
+  },
+  {
+    category: 'credential',
+    ruleId: 'authorization-bearer-v1',
+    confidence: 'high',
+    candidates:
+      /(?<=\bauthorization[\t ]{0,4}:[\t ]{0,4}bearer[\t ]{1,4})[a-z0-9_.~+/=-]{12,512}(?![a-z0-9_.~+/=-])/gi,
+  },
+  {
+    category: 'credential',
+    ruleId: 'assigned-secret-v1',
+    confidence: 'medium',
+    candidates:
+      /(?<=\b(?:password|senha|api[_ -]?key|client[_ -]?secret|aws_secret_access_key)[\t ]{0,4}[:=][\t ]{0,4}["']?)[a-z0-9!@#$%^&*_.~+/=-]{8,256}(?![a-z0-9!@#$%^&*_.~+/=-])/gi,
+    accepts: (candidate) =>
+      !/^(?:redacted|changeme|your[_-]|placeholder|example|test[_-]|x{8,})/i.test(candidate),
+  },
+  {
+    category: 'credential',
+    ruleId: 'labelled-one-time-code-v1',
+    confidence: 'medium',
+    candidates:
+      /(?<=\b(?:otp|2fa code|verification code|código de verificação)[\t ]{0,4}[:=][\t ]{0,4})\d{6,8}(?!\d)/gi,
+  },
+  {
     category: 'cpf',
     ruleId: 'br-cpf-checksum-v1',
     confidence: 'high',
-    candidates: /(?<!\w)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\w)|(?<=\bCPF[: ]{1,4})\d{11}(?!\w)/gi,
+    candidates: new RegExp(`${formattedCpf.source}|${labelledCpfCandidate}`, 'giu'),
     accepts: validCpf,
+  },
+  {
+    category: 'possible_cpf',
+    ruleId: 'br-cpf-labelled-unverified-v1',
+    confidence: 'medium',
+    candidates: new RegExp(labelledCpfCandidate, 'giu'),
+    accepts: (candidate) =>
+      !validCpf(candidate) && !/^(\d)\1{10}$/.test(candidate.replace(/\D/g, '')),
   },
   {
     category: 'cnpj',
@@ -108,18 +163,68 @@ const contentRules: readonly ContentRule[] = [
     candidates: /(?<![\w-])(?:\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{13,19})(?![\w-])/g,
     accepts: validPaymentCard,
   },
+  {
+    category: 'identity_document',
+    ruleId: 'labelled-identity-document-v1',
+    confidence: 'medium',
+    candidates:
+      /(?<=\b(?:passport|passaporte|CNH|RG)[\t ]{0,4}[:=][\t ]{0,4})[a-z]{0,3}\d[0-9. -]{3,15}[0-9x](?!\w)/gi,
+  },
+  {
+    category: 'bank_details',
+    ruleId: 'labelled-bank-details-v1',
+    confidence: 'medium',
+    candidates:
+      /(?<=\b(?:bank account|conta bancária|conta corrente|agência bancária)[\t ]{0,4}[:=][\t ]{0,4})\d[0-9. -]{2,20}\d(?!\w)/gi,
+  },
+  {
+    category: 'health_data',
+    ruleId: 'labelled-health-information-v1',
+    confidence: 'medium',
+    candidates:
+      /(?<=\b(?:medical diagnosis|diagnóstico médico|patient record|prontuário médico)[\t ]{0,4}[:=][\t ]{0,4})[^\s\r\n][^\r\n]{2,95}/gi,
+    accepts: (candidate) => !/^\[|^(?:redacted|unknown|none|example)\b/i.test(candidate),
+  },
+  {
+    category: 'confidential_document',
+    ruleId: 'document-classification-marking-v1',
+    confidence: 'medium',
+    candidates:
+      /^[\t ]*(?:(?:classification|classificação)[\t ]*:[\t ]*)?(?:confidential|confidencial|internal use only|uso interno)\b[\t .!\u2013\u2014-]*$/gim,
+  },
+  {
+    category: 'source_code',
+    ruleId: 'language-marked-code-fence-v1',
+    confidence: 'medium',
+    candidates:
+      /^[\t ]*(?:```|~~~)(?:javascript|js|typescript|tsx?|jsx|python|py|csharp|cs|java|cpp|c\+\+|go|rust|rs|ruby|rb|php|sql|bash|sh|powershell|ps1|html|css)[\t ]*\r?$/gim,
+  },
 ];
 
 export const localProtectionInputLimit = 64 * 1024;
 
+export function describeContentRule(ruleId: string) {
+  const rule = contentRules.find((candidate) => candidate.ruleId === ruleId);
+  if (rule) return { ruleId: rule.ruleId, category: rule.category, confidence: rule.confidence };
+}
+
 export function checkSelectedText(text: string): LocalProtectionFinding[] {
-  const findings: LocalProtectionFinding[] = [];
+  return detectSelectedContent(text).map(({ finding }) => finding);
+}
+
+export function detectSelectedContent(text: string) {
+  const detections: { finding: LocalProtectionFinding; firstMatchIndex: number }[] = [];
   for (const { category, ruleId, confidence, candidates, accepts } of contentRules) {
     let count = 0;
-    for (const [candidate] of text.matchAll(candidates)) {
-      if (!accepts || accepts(candidate)) count++;
+    let firstMatchIndex = 0;
+    for (const match of text.matchAll(candidates)) {
+      if (accepts && !accepts(match[0])) continue;
+      if (count === 0) firstMatchIndex = match.index;
+      count++;
     }
-    if (count > 0) findings.push({ category, ruleId, confidence, count });
+    if (count > 0) {
+      detections.push({ finding: { category, ruleId, confidence, count }, firstMatchIndex });
+    }
   }
-  return findings;
+  return detections;
 }

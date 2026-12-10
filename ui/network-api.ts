@@ -127,18 +127,14 @@ export function updateNetworkCollection(command: NetworkCommand, signal: AbortSi
   return writeNetworkResource(command.action, command.body, signal);
 }
 
-export interface ProtectionFinding {
-  category: string;
-  ruleId: string;
-  confidence: 'medium' | 'high';
-  count: number;
-}
+export type { LocalProtectionFinding as ProtectionFinding } from '../src/domain/local-protection';
+import type { LocalProtectionFinding } from '../src/domain/local-protection';
 
 export async function checkLocalText(text: string, signal: AbortSignal) {
   const response = await networkRequest('check', signal, { text });
   const result = (await response.json()) as {
     format: 'wid/local-protection/v1';
-    findings: ProtectionFinding[];
+    findings: LocalProtectionFinding[];
   };
   return result.findings;
 }

@@ -23,6 +23,7 @@ export interface CallAgentSummary extends CallAgentIdentity {
   reportingSources: number;
   requestBasis: 'automatic' | 'reported' | 'ambiguous' | 'none';
   openRisks: number;
+  contentAlertCount?: number;
   socketObservations: number;
   callCollection: CallCollectionState;
 }

@@ -9,6 +9,9 @@ WID answers **what I did each day, how much time I spent on each task, and how m
 
 ## Run locally
 
+Windows x64 service installation and signed automatic updates are documented in
+[Windows installation and releases](packaging/windows/README.md).
+
 Node.js **22.13+** is required. Docker and a separate database server are unnecessary: the default is embedded PostgreSQL through [PGlite](https://pglite.dev/), persisted on disk.
 
 Install the compiled release package:
@@ -41,7 +44,7 @@ wid autostart install
 wid autostart status
 ```
 
-This registers a hidden Windows Scheduled Task with limited privileges and a logon trigger, then starts an independent supervisor. It checks the backend every five seconds and restarts an exited backend with a bounded retry delay. Windows restarts the supervisor if it fails. Closing the terminal or agent chat does not stop this task. The computer must be on and the user signed in; shutdown and logout end the session. WID keeps the configured port, normally **4318**, and the same local URL and data directory.
+This registers a hidden Windows Scheduled Task with limited privileges. Its triggers run at logon and every minute. Windows ignores repeat launches while the task is running. The supervisor checks the backend every five seconds and restarts it with a bounded retry delay. The repeating trigger restores supervision after the task also exits, including terminations that Windows does not retry immediately. On an existing installation, `wid autostart repair` adds the recovery trigger without restarting the running instance. `wid autostart status` reports whether the trigger is installed. The computer must be awake and the user signed in. WID keeps the configured port, normally **4318**, and the same local URL and data directory.
 
 `wid stop` explicitly pauses recovery until `wid start` resumes it. `wid autostart remove` stops WID and removes only this installation's owned task; records and settings remain on disk. Installation never enables agents, opens public ports, or stores database credentials. A conflicting scheduler task or another application's port is preserved and reported. Automatic startup currently supports the default embedded database on Windows; other platforms can run WID in the foreground or background with their own process manager.
 
@@ -103,6 +106,8 @@ wid network purge --confirm
 Use `--application` once per process name. Disable to approve a different scope. Pause and disable survive a restart. The dashboard shows sampled TCP connections, local UDP endpoints, partial attribution and AI catalog hints based on exact process names. Sampling occurs once per minute. WID retains up to 240 snapshots, each capped at 250 rows, within the selected one-to-seven-day retention window. Continuous collection fills the count limit in approximately four hours. Export contains daily observation counts by application and protocol without socket addresses or ports. Deleting snapshots requires pause or disable and applies only to network data.
 
 WID configures local request metrics for Codex and Gemini CLI when there is no existing conflicting telemetry configuration. Running agents start reporting in a new process. Copilot network observations are available separately from its request counts. **AI Usage** also displays imported aggregates. **Data Protection** presents metadata findings and checks text or a UTF-8 file you submit. On any supported platform, `wid security check` accepts UTF-8 text through stdin (maximum 64 KiB). Submitted text and matches are transient. See [scope, storage, and coverage](docs/network-snapshots.md).
+
+On Windows, `wid security codex alert` and `wid security claude alert` register local prompt hooks. Review the Codex hook in Settings → Hooks or `/hooks` before it can run. Claude checks apply to local Claude Code, including desktop Code sessions. Claude Chat in the browser or desktop app is outside that hook's coverage. For either supported agent, replace `alert` with `block-critical` or `off` to change behavior. **Network → Alerts** shows redacted prompt findings and connection notices. The overview and agent pages show prompt check coverage.
 
 ## Work summaries and evidence
 

@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react';
 import { ArrowLeft, TriangleAlert } from 'lucide-react';
 import type { CallAgentDashboard, CallAgentSummary } from '../src/domain/ai-call-dashboard';
 import type { StoredUsageRecord } from '../src/domain/ai-usage';
+import { promptProtectionAgent } from '../src/domain/content-alert';
 import { AgentNetworkFindings } from './AgentNetworkFindings';
+import { ContentAlerts } from './ContentAlerts';
 import { CallTotal, formatCallCount } from './NetworkCallCards';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
@@ -25,6 +27,7 @@ export function NetworkCallAgentView({
     `call-agents/${encodeURIComponent(agentId)}?days=${days}`,
   );
   const heading = useRef<HTMLHeadingElement>(null);
+  const promptAgent = promptProtectionAgent.safeParse(agentId);
   useEffect(() => {
     heading.current?.focus();
   }, [agentId]);
@@ -76,12 +79,16 @@ export function NetworkCallAgentView({
       </div>
       {report.data && (
         <>
+          {promptAgent.success && (
+            <ContentAlerts days={days} timezone={timezone} agent={promptAgent.data} />
+          )}
           <AgentNetworkFindings
             key={`${agentId}:${days}`}
             findings={report.data.findings}
             timezone={timezone}
+            days={days}
           />
-          <NetworkEvidenceCoverage />
+          {!promptAgent.success && <NetworkEvidenceCoverage />}
           <AgentUsageRecords key={`usage-${days}`} usage={report.data.usage} />
         </>
       )}
@@ -111,7 +118,7 @@ function AgentNetworkIndicators({ agent }: { agent: CallAgentSummary }) {
         <dd className="font-medium tabular-nums">{formatCallCount(agent.socketObservations)}</dd>
       </div>
       <div>
-        <dt className="text-base-content/70">Open network alerts</dt>
+        <dt className="text-base-content/70">Open connection notices</dt>
         <dd className="flex items-center gap-1 font-medium tabular-nums">
           {agent.openRisks > 0 && (
             <TriangleAlert size={15} aria-hidden="true" className="text-warning" />

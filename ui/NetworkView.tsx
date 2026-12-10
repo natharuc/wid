@@ -26,6 +26,7 @@ import { useNetworkSession } from './useNetworkSession';
 
 const views = [
   { page: 'overview', title: 'Overview' },
+  { page: 'alerts', title: 'Alerts' },
   { page: 'usage', title: 'AI Usage' },
   { page: 'connections', title: 'Connections' },
   { page: 'traffic', title: 'Traffic' },
@@ -103,7 +104,14 @@ function NetworkWorkspace({
     page === 'protection' || page === 'alerts' || page === 'policy' || page === 'check'
       ? page
       : undefined;
-  const selectedTab = protectionPage ? 'protection' : page === 'agent' ? 'overview' : page;
+  const selectedTab =
+    page === 'alerts'
+      ? 'alerts'
+      : protectionPage
+        ? 'protection'
+        : page === 'agent'
+          ? 'overview'
+          : page;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">

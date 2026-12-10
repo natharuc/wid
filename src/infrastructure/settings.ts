@@ -3,10 +3,17 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { contentProtectionMode, type PromptProtectionAgent } from '../domain/content-alert.js';
 export const agentIds = ['codex', 'claude', 'cursor', 'copilot', 'gemini', 'opencode'] as const;
 export type AgentId = (typeof agentIds)[number];
+export const promptProtectionSetting = {
+  codex: 'codexContentProtection',
+  claude: 'claudeContentProtection',
+} as const satisfies Record<PromptProtectionAgent, string>;
 export const settingsSchema = z.object({
   port: z.number().int().min(1024).max(65535).default(4318),
+  codexContentProtection: contentProtectionMode.default('off'),
+  claudeContentProtection: contentProtectionMode.default('off'),
   timezone: z
     .string()
     .default('America/Sao_Paulo')

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { aiRuleSchema } from './ai-usage.js';
 import { networkApplicationNameSchema } from './network-snapshot.js';
 import { destinationKind } from './network-summary.js';
+import { contentAlertSchema, maximumContentAlerts } from './content-alert.js';
 
 const unsigned64Max = (1n << 64n) - 1n;
 const byteCount = z
@@ -120,6 +121,7 @@ export const networkRiskStateSchema = z
     destinationKey: z.string().regex(/^[a-f0-9]{64}$/),
     policy: networkRiskPolicySchema,
     findings: z.array(riskFindingSchema).max(maximumRiskFindings),
+    contentAlerts: z.array(contentAlertSchema).max(maximumContentAlerts).default([]),
     seenDestinations: z
       .array(
         z

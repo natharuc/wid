@@ -30,7 +30,7 @@ const decodeConfig = (script: string) =>
 const decodeAction = (arguments_: string) =>
   Buffer.from(arguments_.split(' ').at(-1)!, 'base64').toString('utf16le');
 
-test('autostart action preserves absolute Unicode paths as data and runs a hidden limited logon task', () => {
+test('autostart preserves literal paths and starts a limited task at logon and every minute', () => {
   const script = autostartScript('install', config);
   const definition = decodeConfig(script);
   const action = decodeAction(definition.arguments);
@@ -54,6 +54,11 @@ test('autostart action preserves absolute Unicode paths as data and runs a hidde
     /-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand /,
   );
   assert.match(script, /New-ScheduledTaskTrigger -AtLogOn -User \$identity\.Name/);
+  assert.match(
+    script,
+    /-Once -At \(\(Get-Date\)\.AddMinutes\(1\)\) -RepetitionInterval \(New-TimeSpan -Minutes 1\)/,
+  );
+  assert.doesNotMatch(script, /-RepetitionDuration/);
   assert.match(script, /-LogonType Interactive -RunLevel Limited/);
   assert.match(script, /-ExecutionTimeLimit \(\[TimeSpan\]::Zero\)/);
   assert.match(script, /-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries/);
@@ -137,6 +142,7 @@ interface NativeFixture {
   state?: string;
   foreign?: 'description' | 'action' | 'owner' | 'privilege' | 'logon';
   denied?: boolean;
+  recovery?: 'indefinite' | 'expired';
 }
 interface NativeResult {
   output?: string;
@@ -146,7 +152,7 @@ interface NativeResult {
     State: string;
     Settings: Record<string, unknown>;
     Principal: { LogonType: string; RunLevel: string };
-    Trigger: { AtLogOn: boolean; User: string };
+    Triggers: Array<{ AtLogOn?: boolean; Repetition?: { Interval: string; Duration?: string } }>;
   };
 }
 
@@ -168,7 +174,12 @@ if ($setup.fixture.existing) {
     Description = $setup.definition.description
     Actions = @([pscustomobject]@{Execute=$setup.definition.executable;Arguments=$setup.definition.arguments;WorkingDirectory=$setup.definition.workingDirectory})
     Principal = [pscustomobject]@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;LogonType='Interactive';RunLevel='Limited'}
+    Triggers = @([pscustomobject]@{AtLogOn=$true})
     State = if ($setup.fixture.state) {$setup.fixture.state} else {'Ready'}
+  }
+  if ($setup.fixture.recovery) {
+    $duration = if ($setup.fixture.recovery -eq 'expired') {'PT1H'} else {$null}
+    $script:task.Triggers += [pscustomobject]@{CimClass=[pscustomobject]@{CimClassName='MSFT_TaskTimeTrigger'};Enabled=$true;Repetition=[pscustomobject]@{Interval='PT1M';Duration=$duration}}
   }
   switch ($setup.fixture.foreign) {
     'description' {$script:task.Description='Someone else'}
@@ -185,7 +196,12 @@ function Get-ScheduledTask {
   return $script:task
 }
 function New-ScheduledTaskAction {param($Execute,$Argument,$WorkingDirectory) [pscustomobject]@{Execute=$Execute;Arguments=$Argument;WorkingDirectory=$WorkingDirectory}}
-function New-ScheduledTaskTrigger {param([switch]$AtLogOn,$User) [pscustomobject]@{AtLogOn=[bool]$AtLogOn;User=$User}}
+function New-ScheduledTaskTrigger {
+  param([switch]$AtLogOn,$User,[switch]$Once,[datetime]$At,[TimeSpan]$RepetitionInterval)
+  if ($AtLogOn) { return [pscustomobject]@{AtLogOn=$true;User=$User} }
+  if (!$Once -or $At -le (Get-Date)) { throw 'Expected a future time trigger.' }
+  return [pscustomobject]@{CimClass=[pscustomobject]@{CimClassName='MSFT_TaskTimeTrigger'};Enabled=$true;Repetition=[pscustomobject]@{Interval=[Xml.XmlConvert]::ToString($RepetitionInterval)}}
+}
 function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel) [pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel}}
 function New-ScheduledTaskSettingsSet {
   param([switch]$StartWhenAvailable,[switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries,[TimeSpan]$ExecutionTimeLimit,$MultipleInstances,[int]$RestartCount,[TimeSpan]$RestartInterval)
@@ -194,7 +210,13 @@ function New-ScheduledTaskSettingsSet {
 function Register-ScheduledTask {
   [CmdletBinding()]param($TaskName,$TaskPath,$Action,$Trigger,$Settings,$Principal,$Description,[switch]$Force)
   $script:calls.Add('register')
-  $script:task=[pscustomobject]@{Description=$Description;Actions=@($Action);Principal=$Principal;Settings=$Settings;Trigger=$Trigger;State='Ready'}
+  $script:task=[pscustomobject]@{Description=$Description;Actions=@($Action);Principal=$Principal;Settings=$Settings;Triggers=@($Trigger);State='Ready'}
+  return $script:task
+}
+function Set-ScheduledTask {
+  [CmdletBinding()]param($TaskName,$TaskPath,$Trigger)
+  $script:calls.Add('set-triggers')
+  $script:task.Triggers=@($Trigger)
   return $script:task
 }
 function Start-ScheduledTask {[CmdletBinding()]param($TaskName,$TaskPath) $script:calls.Add('start');$script:task.State='Running'}
@@ -206,7 +228,7 @@ ${script}
 }} catch {$failure=$_.Exception.Message}
 [ordered]@{output=$output;error=$failure;calls=@($script:calls);task=$script:task} | ConvertTo-Json -Depth 15 -Compress
 `;
-    const response = await execute(
+    const shell = execute(
       powershell,
       [
         '-NoLogo',
@@ -214,11 +236,13 @@ ${script}
         '-NonInteractive',
         '-WindowStyle',
         'Hidden',
-        '-EncodedCommand',
-        Buffer.from(harness, 'utf16le').toString('base64'),
+        '-Command',
+        '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); & ([ScriptBlock]::Create([Console]::In.ReadToEnd()))',
       ],
       { windowsHide: true, timeout: 15_000, maxBuffer: 262_144, encoding: 'utf8' },
     );
+    shell.child.stdin?.end(harness, 'utf8');
+    const response = await shell;
     result = JSON.parse(response.stdout.trim()) as NativeResult;
     if (result.error) throw new Error(result.error);
     return result.output!;
@@ -240,6 +264,7 @@ test(
       installed: true,
       running: false,
       state: 'Ready',
+      recoveryScheduled: true,
     });
     assert.deepEqual(fixture.result().calls, ['register']);
     assert.deepEqual(fixture.result().task?.Settings, {
@@ -253,7 +278,30 @@ test(
     });
     assert.equal(fixture.result().task?.Principal.LogonType, 'Interactive');
     assert.equal(fixture.result().task?.Principal.RunLevel, 'Limited');
-    assert.equal(fixture.result().task?.Trigger.AtLogOn, true);
+    assert.equal(fixture.result().task?.Triggers[0].AtLogOn, true);
+    assert.equal(fixture.result().task?.Triggers[1].Repetition?.Interval, 'PT1M');
+  },
+);
+
+test(
+  'repair adds indefinite recovery without stopping the worker or replacing existing triggers',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const legacy = nativeFixture({ existing: true, state: 'Running', recovery: 'expired' });
+    assert.equal((await legacy.manager.status()).recoveryScheduled, false);
+    assert.deepEqual(legacy.result().calls, []);
+    const repaired = await legacy.manager.repair();
+    assert.equal(repaired.running, true);
+    assert.equal(repaired.recoveryScheduled, true);
+    assert.deepEqual(legacy.result().calls, ['set-triggers']);
+    assert.equal(legacy.result().task?.Triggers.length, 3);
+    assert.equal(legacy.result().task?.Triggers[0].AtLogOn, true);
+    const alreadyScheduled = nativeFixture({ existing: true, recovery: 'indefinite' });
+    assert.equal((await alreadyScheduled.manager.repair()).recoveryScheduled, true);
+    assert.deepEqual(alreadyScheduled.result().calls, []);
+    const foreign = nativeFixture({ existing: true, foreign: 'action' });
+    await assert.rejects(foreign.manager.repair(), /does not belong/);
+    assert.deepEqual(foreign.result().calls, []);
   },
 );
 

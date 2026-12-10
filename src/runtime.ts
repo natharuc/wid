@@ -221,6 +221,10 @@ export async function runServer(directory: string) {
         network,
         ai,
         risk,
+        promptProtectionModes: async () => {
+          const { codexContentProtection, claudeContentProtection } = await settings.read();
+          return { codex: codexContentProtection, claude: claudeContentProtection };
+        },
         agentAccess: new NetworkMcpAccess(privateNetwork),
         agentEnabled: async (agent) => (await settings.read()).agents[agent],
         authorizes: (header) => networkFiles.authorizes(header),

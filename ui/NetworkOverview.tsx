@@ -1,5 +1,6 @@
 import { ArrowUpRight } from 'lucide-react';
 import { NetworkCallCards } from './NetworkCallCards';
+import { ContentAlerts } from './ContentAlerts';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkPageHref } from './network-routes';
@@ -13,7 +14,6 @@ interface NetworkOverviewMetrics {
   observedApplications: number | null;
   observedDestinations: number | null;
   openRisks: number | null;
-  confirmedExposures: null;
   truncatedSnapshots: number;
   attributionSkipped: number;
   latestObservationAt: string | null;
@@ -44,10 +44,14 @@ export function NetworkOverview({
       <section className="space-y-3" aria-labelledby="network-ai-calls-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="network-ai-calls-heading" className="text-lg font-semibold">
-            AI calls
+            Activity overview
           </h2>
           <NetworkReportWindow value={days} onChange={onDaysChange} />
         </div>
+        <ContentAlerts days={days} timezone={timezone} compact />
+      </section>
+      <section aria-label="AI calls" className="space-y-3">
+        <h2 className="text-lg font-semibold">AI calls</h2>
         <NetworkCallCards days={days} revision={revision} />
       </section>
       <section className="space-y-4" aria-labelledby="network-overview-heading">
@@ -84,7 +88,7 @@ function OverviewIndicators({
 }) {
   return (
     <>
-      <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3">
         <OverviewMetric label="Snapshots" value={metrics.snapshotCount} detail="Retained samples" />
         <OverviewMetric
           label="Observed sockets"
@@ -93,17 +97,10 @@ function OverviewIndicators({
           href={networkPageHref('connections', metrics.days)}
         />
         <OverviewMetric
-          label="Open network alerts"
+          label="Open connection notices"
           value={metrics.openRisks}
-          detail="Connections and policy decisions to review"
+          detail="New destinations and network policy flags"
           href={networkPageHref('alerts', metrics.days)}
-        />
-        <OverviewMetric
-          label="Content exposure"
-          value={metrics.confirmedExposures}
-          emptyValue="Not assessed"
-          detail="Network samples contain connection metadata"
-          href={networkPageHref('protection')}
         />
       </dl>
       <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-3">

@@ -1,9 +1,19 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
-import { defaultDataDir, agentIds } from './infrastructure/settings.js';
+import { defaultDataDir, agentIds, promptProtectionSetting } from './infrastructure/settings.js';
 import { rules } from './infrastructure/agent-rules.js';
-import { composition, ensureServer, runServer, supervise } from './runtime.js';
+import {
+  cliPath,
+  composition,
+  ensureServer,
+  readDesiredState,
+  setDesiredState,
+  runServer,
+  stopServer,
+  supervise,
+} from './runtime.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runStdio } from './interface/stdio.js';
 import {
   autostartCommand,
@@ -14,6 +24,16 @@ import {
 import { VERSION } from './version.js';
 import { aiCommand, networkCommand, securityReportCommand } from './interface/network-commands.js';
 import { securityCommand } from './interface/security-command.js';
+import {
+  contentProtectionMode,
+  promptProtectionAgent,
+  promptProtectionAgentLabels,
+} from './domain/content-alert.js';
+import { runPromptProtectionHook } from './interface/prompt-protection-hook.js';
+import {
+  promptProtectionHookCommand,
+  installPromptProtectionHook,
+} from './infrastructure/prompt-protection-config.js';
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -37,7 +57,7 @@ async function main() {
   const { settings, agents } = composition(directory);
   if (values.help || command === 'help')
     return console.log(
-      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service, no telemetry or transcript collection.`,
+      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service, no telemetry or transcript collection.`,
     );
   switch (command) {
     case 'setup':
@@ -53,6 +73,16 @@ async function main() {
       break;
     case 'serve':
       await runServer(directory);
+      break;
+    case 'service-run':
+      while ((await readDesiredState(directory)) === 'stopped') await delay(1000);
+      await runServer(directory);
+      break;
+    case 'service-stop':
+      await stopServer(directory);
+      break;
+    case 'service-resume':
+      await setDesiredState(directory, 'running');
       break;
     case 'autostart':
       await autostartCommand(directory, target);
@@ -105,10 +135,36 @@ async function main() {
     case 'ai':
       await aiCommand(directory, target, !!values.consent, positionals.length > 2);
       break;
-    case 'security':
-      if (target === 'report' && positionals.length === 2) await securityReportCommand(directory);
+    case 'security': {
+      const hookAgent =
+        target?.endsWith('-hook') && promptProtectionAgent.safeParse(target.slice(0, -5));
+      const promptAgent = promptProtectionAgent.safeParse(target);
+      if (hookAgent && hookAgent.success && positionals.length === 2)
+        console.log(JSON.stringify(await runPromptProtectionHook(hookAgent.data, directory)));
+      else if (promptAgent.success && positionals.length === 3) {
+        const agent = promptAgent.data;
+        const mode = contentProtectionMode.parse(positionals[2]);
+        if (mode !== 'off') {
+          if (process.platform !== 'win32') throw new Error('WID content hooks require Windows.');
+          await installPromptProtectionHook(
+            agent,
+            promptProtectionHookCommand(agent, process.execPath, cliPath, directory),
+          );
+        }
+        await settings.update((current) => ({
+          ...current,
+          [promptProtectionSetting[agent]]: mode,
+        }));
+        console.log(`${promptProtectionAgentLabels[agent]} prompt protection is set to ${mode}.`);
+        if (mode !== 'off' && agent === 'codex')
+          console.log('Review the WID hook in Codex before it can run.');
+        if (mode !== 'off' && agent === 'claude')
+          console.log('Checks apply to local Claude Code sessions.');
+      } else if (target === 'report' && positionals.length === 2)
+        await securityReportCommand(directory);
       else await securityCommand(target, positionals.length > 2);
       break;
+    }
     case 'status':
       await runtimeStatus(directory);
       break;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileText, Pilcrow } from 'lucide-react';
 import { checkLocalText, type ProtectionFinding } from './network-api';
+import { contentCategoryDetails } from '../src/domain/content-alert';
 
 const maximumInputBytes = 64 * 1024;
 type CheckMode = 'text' | 'file';
@@ -154,7 +155,9 @@ function ProtectionFindings({ findings }: { findings: ProtectionFinding[] }) {
         <ul className="list-disc pl-5 mt-2 space-y-1">
           {findings.map((finding) => (
             <li key={finding.ruleId}>
-              <span className="capitalize">{findingCategory(finding.category)}</span>
+              <span>{contentCategoryDetails[finding.category].label}</span>
+              {' · '}
+              {contentCategoryDetails[finding.category].severity}
               {' · '}
               {finding.count} {finding.count === 1 ? 'match' : 'matches'} · {finding.confidence}{' '}
               confidence
@@ -164,9 +167,4 @@ function ProtectionFindings({ findings }: { findings: ProtectionFinding[] }) {
       </div>
     </div>
   );
-}
-
-function findingCategory(category: string) {
-  if (category === 'cpf' || category === 'cnpj') return category.toUpperCase();
-  return category.replace(/[_-]/g, ' ');
 }

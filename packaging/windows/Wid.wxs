@@ -1,0 +1,55 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="WID" Manufacturer="WID" Version="$(var.Version)" Scope="perMachine"
+           UpgradeCode="9C78B6DD-06D1-411A-9BEC-AA74BCA2937F">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of WID is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="WID_OWNER_SID" Secure="yes">
+      <RegistrySearch Id="ExistingWidOwner" Root="HKLM" Key="Software\WID\Service"
+                      Name="OwnerSid" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="WID_OWNER_SID" Value="[UserSID]" Before="LaunchConditions" Sequence="both"
+                 Condition="NOT WID_OWNER_SID" />
+    <Launch Condition="WID_OWNER_SID AND WID_OWNER_SID &lt;&gt; &quot;S-1-5-18&quot;"
+            Message="The first WID installation must be started by its Windows user." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="WidInstallFolder" Name="WID">
+        <Component Id="WidService" Guid="7DF7ADD9-FD83-4568-963F-B4C46B8EE40D">
+          <File Id="WidServiceExe" Source="$(var.Payload)\Wid.Service.exe" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\WID\Service" Name="OwnerSid" Type="string"
+                         Value="[WID_OWNER_SID]" />
+          <RegistryValue Root="HKLM" Key="Software\WID\Service" Name="UpdatePublisherSha256"
+                         Type="string" Value="$(var.PublisherSha256)" />
+          <ServiceInstall Id="InstallWid" Name="WID" DisplayName="WID"
+                          Description="Runs WID in its Windows owner's interactive session."
+                          Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem">
+            <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                                ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5"
+                                ResetPeriodInDays="1" />
+          </ServiceInstall>
+          <ServiceControl Id="ControlWid" Name="WID" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+        <Directory Id="WidApplicationFolder" Name="app" />
+        <Directory Id="WidRuntimeFolder" Name="runtime" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="WidShortcut" Guid="7B03DD88-A6E2-4FF2-BB18-379D2106A8B9">
+        <Shortcut Id="WidDashboard" Name="WID" Target="[WindowsFolder]explorer.exe"
+                  Arguments="http://127.0.0.1:4318/" />
+        <RegistryValue Root="HKCU" Key="Software\WID" Name="InstalledShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Wid" Title="WID">
+      <ComponentRef Id="WidService" />
+      <ComponentRef Id="WidShortcut" />
+      <ComponentGroupRef Id="WidPayload" />
+    </Feature>
+  </Package>
+  <Fragment>
+    <ComponentGroup Id="WidPayload">
+      <Files Directory="WidApplicationFolder" Include="$(var.Payload)\app\**" />
+      <Files Directory="WidRuntimeFolder" Include="$(var.Payload)\runtime\**" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

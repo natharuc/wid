@@ -27,6 +27,12 @@ import {
 } from './network-mcp.js';
 import { checkSelectedText, localProtectionInputLimit } from '../domain/local-protection.js';
 import type { NetworkBrowserSessions } from './network-browser-sessions.js';
+import {
+  contentAlertEvidence,
+  promptProtectionAgent,
+  type ContentProtectionMode,
+  type PromptProtectionAgent,
+} from '../domain/content-alert.js';
 
 export interface NetworkHttpOptions {
   network: NetworkSnapshots;
@@ -41,6 +47,7 @@ export interface NetworkHttpOptions {
   browserSessions?: NetworkBrowserSessions;
   initializeNetwork?: () => Promise<void>;
   suggestedApplications?: () => Promise<string[]>;
+  promptProtectionModes?: () => Promise<Record<PromptProtectionAgent, ContentProtectionMode>>;
 }
 
 const reportDays = z.enum(['1', '7', '30']).default('1').transform(Number);
@@ -105,6 +112,38 @@ export function networkRouter(options: NetworkHttpOptions) {
     if (res.locals.ownerKey) return next();
     res.status(401).json({ error: 'This route requires local agent access.' });
   });
+  if (risk && options.promptProtectionModes) {
+    const readModes = options.promptProtectionModes;
+    router.post('/content-alerts', json({ limit: '4kb' }), async (req, res) => {
+      if (!res.locals.ownerKey || req.get('origin') || req.get('sec-fetch-site'))
+        return res.status(403).json({ error: 'This route requires a local agent hook.' });
+      const evidence = contentAlertEvidence.safeParse(req.body);
+      if (!evidence.success)
+        return res.status(400).json({ error: 'Send only recognized content alert metadata.' });
+      if ((await readModes())[evidence.data.agent] === 'off')
+        return res.status(409).json({ error: 'Content alerts are disabled.' });
+      await risk.recordContentAlert(evidence.data);
+      return res.status(204).end();
+    });
+    router.get('/content-alerts', async (req, res) => {
+      const days = reportDays.parse(req.query.days);
+      const agent = promptProtectionAgent.optional().parse(req.query.agent);
+      const [zone, alerts, modes] = await Promise.all([
+        timezone(),
+        risk.contentAlerts(),
+        readModes(),
+      ]);
+      const { firstDay, lastDay } = reportWindow(days, zone);
+      res.json({
+        mode: modes[agent ?? 'codex'],
+        modes,
+        alerts: alerts.filter(({ agent: source, observedAt }) => {
+          const day = localDay(observedAt, zone);
+          return (!agent || agent === source) && day >= firstDay && day <= lastDay;
+        }),
+      });
+    });
+  }
   // A UTF-8 byte can require six JSON bytes when escaped as a control character.
   router.use(json({ limit: '400kb' }));
   router.get('/status', async (_req, res) => {
@@ -212,16 +251,25 @@ export function networkRouter(options: NetworkHttpOptions) {
 
   async function callAgentDashboards(days: number) {
     const zone = await timezone();
-    const [evidence, status, suggested, rules, configuredApplications] = await Promise.all([
-      overviewEvidence(days, zone, 90),
-      network.status(),
-      options.suggestedApplications?.() ?? [],
-      ai?.classificationRules(),
-      options.configuredTelemetryApplications?.() ?? [],
-    ]);
-    return buildAiCallDashboards({
+    const [evidence, status, suggested, rules, configuredApplications, contentAlerts] =
+      await Promise.all([
+        overviewEvidence(days, zone, 90),
+        network.status(),
+        options.suggestedApplications?.() ?? [],
+        ai?.classificationRules(),
+        options.configuredTelemetryApplications?.() ?? [],
+        risk?.contentAlerts() ?? [],
+      ]);
+    const { firstDay, lastDay } = reportWindow(days, zone);
+    const contentAlertCounts = new Map<string, number>();
+    for (const { agent, observedAt } of contentAlerts) {
+      const day = localDay(observedAt, zone);
+      if (day >= firstDay && day <= lastDay)
+        contentAlertCounts.set(agent, (contentAlertCounts.get(agent) ?? 0) + 1);
+    }
+    const dashboards = buildAiCallDashboards({
       ...evidence,
-      applications: [...status.applications, ...suggested],
+      applications: [...status.applications, ...suggested, ...contentAlertCounts.keys()],
       rules,
       callCollection: {
         capturingApplications: status.state === 'recording' ? status.applications : [],
@@ -229,6 +277,13 @@ export function networkRouter(options: NetworkHttpOptions) {
         previousUsage: evidence.automaticHistory,
       },
     });
+    return dashboards.map((dashboard) => ({
+      ...dashboard,
+      agent: {
+        ...dashboard.agent,
+        contentAlertCount: contentAlertCounts.get(dashboard.agent.id) ?? 0,
+      },
+    }));
   }
 
   router.get('/call-agents', async (req, res) => {
@@ -273,7 +328,8 @@ export function networkRouter(options: NetworkHttpOptions) {
   router.get('/purge-preview', async (_req, res) => {
     res.json({
       snapshots: (await network.list(networkSnapshotLimit)).length,
-      findings: (await risk?.findings())?.length ?? 0,
+      findings:
+        ((await risk?.findings())?.length ?? 0) + ((await risk?.contentAlerts())?.length ?? 0),
     });
   });
   if (risk) {
@@ -305,7 +361,11 @@ export function networkRouter(options: NetworkHttpOptions) {
       const findings = (await risk.findings()).map(
         ({ snapshotId: _snapshotId, ...finding }) => finding,
       );
-      res.json({ format: 'wid/network-findings/v1', findings });
+      res.json({
+        format: 'wid/network-findings/v1',
+        findings,
+        contentAlerts: await risk.contentAlerts(),
+      });
     });
   }
   router.get('/export', async (_req, res) => {

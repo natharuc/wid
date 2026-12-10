@@ -16,6 +16,7 @@ import {
   type NetworkRiskState,
 } from '../domain/network-risk.js';
 import type { NetworkSnapshot } from '../domain/network-snapshot.js';
+import { contentAlertEvidence, maximumContentAlerts } from '../domain/content-alert.js';
 
 export interface NetworkRiskStore {
   read(): Promise<NetworkRiskState | undefined>;
@@ -42,6 +43,7 @@ function initialRiskState(): NetworkRiskState {
     destinationKey: randomBytes(32).toString('hex'),
     policy: { revision: 0, cooldownMinutes: 60, outboundThresholdBytes: null, rules: [] },
     findings: [],
+    contentAlerts: [],
     seenDestinations: [],
     processedSnapshots: [],
   };
@@ -199,6 +201,27 @@ export class NetworkRisk {
     });
   }
 
+  contentAlerts() {
+    return this.serialize(async () => (await this.pruneExpired(await this.load())).contentAlerts);
+  }
+
+  recordContentAlert(input: unknown) {
+    const evidence = contentAlertEvidence.parse(input);
+    return this.serialize(async () => {
+      const state = await this.load();
+      const observedAt = this.now();
+      const alert = { ...evidence, id: randomUUID(), observedAt };
+      const cutoff = Date.parse(observedAt) - findingRetentionDays * millisecondsPerDay;
+      const retained = state.contentAlerts.filter(
+        (previous) => Date.parse(previous.observedAt) >= cutoff,
+      );
+      await this.save({
+        ...state,
+        contentAlerts: [alert, ...retained].slice(0, maximumContentAlerts),
+      });
+    });
+  }
+
   review(id: string, input: unknown) {
     const { status } = reviewedRiskSchema.parse(input);
     return this.serialize(async () => {
@@ -230,22 +253,31 @@ export class NetworkRisk {
   purgeFindings() {
     return this.serialize(async () => {
       const state = await this.load();
-      if (state.findings.length || state.seenDestinations.length || state.processedSnapshots.length)
+      if (
+        state.findings.length ||
+        state.contentAlerts.length ||
+        state.seenDestinations.length ||
+        state.processedSnapshots.length
+      )
         await this.save({ ...initialRiskState(), policy: state.policy });
-      return state.findings.length;
+      return state.findings.length + state.contentAlerts.length;
     });
   }
 
   private async pruneExpired(state: NetworkRiskState) {
     const now = Date.parse(this.now());
     const findings = retainedFindings(state.findings, now);
+    const contentAlerts = state.contentAlerts.filter(
+      ({ observedAt }) => Date.parse(observedAt) >= now - findingRetentionDays * millisecondsPerDay,
+    );
     const seenDestinations = retainedDestinations(state.seenDestinations, now);
     if (
       findings.length === state.findings.length &&
+      contentAlerts.length === state.contentAlerts.length &&
       seenDestinations.length === state.seenDestinations.length
     )
       return state;
-    const retained = { ...state, findings, seenDestinations };
+    const retained = { ...state, findings, contentAlerts, seenDestinations };
     await this.save(retained);
     return retained;
   }

@@ -59,11 +59,17 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1.5">
                       <h3 className="font-semibold wrap-anywhere">{agent.label}</h3>
-                      {agent.openRisks > 0 && (
-                        <span className="badge badge-warning badge-soft badge-sm w-fit gap-1">
+                      {agent.contentAlertCount !== undefined && agent.contentAlertCount > 0 && (
+                        <span className="badge badge-error badge-soft badge-sm w-fit gap-1">
                           <TriangleAlert size={13} aria-hidden="true" />
-                          {formatCallCount(agent.openRisks)} open network{' '}
-                          {agent.openRisks === 1 ? 'alert' : 'alerts'}
+                          {formatCallCount(agent.contentAlertCount)} content{' '}
+                          {agent.contentAlertCount === 1 ? 'alert' : 'alerts'}
+                        </span>
+                      )}
+                      {agent.openRisks > 0 && (
+                        <span className="badge badge-outline badge-sm w-fit">
+                          {formatCallCount(agent.openRisks)} connection{' '}
+                          {agent.openRisks === 1 ? 'notice' : 'notices'}
                         </span>
                       )}
                     </div>

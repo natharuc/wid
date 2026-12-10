@@ -14,9 +14,10 @@ export interface AutostartStatus {
   installed: boolean;
   running: boolean;
   state: string;
+  recoveryScheduled?: boolean;
 }
 
-export type AutostartOperation = 'status' | 'install' | 'start' | 'stop' | 'remove';
+export type AutostartOperation = 'status' | 'install' | 'repair' | 'start' | 'stop' | 'remove';
 export type PowerShellRunner = (script: string) => Promise<string>;
 
 const execute = promisify(execFile);
@@ -107,9 +108,21 @@ function Assert-Owned($task) {
     throw 'A scheduled task with this name does not belong to this WID installation. No changes were made.'
   }
 }
+function Test-RecoveryTrigger($trigger) {
+  return ($trigger.CimClass.CimClassName -eq 'MSFT_TaskTimeTrigger' -and
+    $trigger.Enabled -eq $true -and [string]$trigger.Repetition.Interval -eq 'PT1M' -and
+    [string]::IsNullOrEmpty($trigger.Repetition.Duration) -and
+    [string]::IsNullOrEmpty($trigger.EndBoundary))
+}
+function Test-RecoverySchedule($task) {
+  foreach ($trigger in $task.Triggers) {
+    if (Test-RecoveryTrigger $trigger) { return $true }
+  }
+  return $false
+}
 function Write-Status($task) {
   $state = if ($null -eq $task) { 'NotInstalled' } else { [string]$task.State }
-  [ordered]@{ taskName = $config.taskName; installed = ($null -ne $task); running = ($state -eq 'Running'); state = $state } | ConvertTo-Json -Compress
+  [ordered]@{ taskName = $config.taskName; installed = ($null -ne $task); running = ($state -eq 'Running'); state = $state; recoveryScheduled = (Test-RecoverySchedule $task) } | ConvertTo-Json -Compress
 }
 $task = Read-Task
 Assert-Owned $task
@@ -117,9 +130,13 @@ ${operationScript(operation)}
 $result = Read-Task
 Assert-Owned $result
 ${operation === 'install' || operation === 'start' ? "if ($null -eq $result) { throw 'WID scheduled task was not available after the operation.' }" : ''}
+${operation === 'install' || operation === 'repair' ? "if (!(Test-RecoverySchedule $result)) { throw 'WID recovery trigger was not registered.' }" : ''}
 Write-Status $result
 `;
 }
+
+const recoveryTrigger =
+  'New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes 1)';
 
 function operationScript(operation: AutostartOperation): string {
   switch (operation) {
@@ -127,14 +144,23 @@ function operationScript(operation: AutostartOperation): string {
       return '';
     case 'install':
       return `$action = New-ScheduledTaskAction -Execute $config.executable -Argument $config.arguments -WorkingDirectory $config.workingDirectory
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+$logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+$recoveryTrigger = ${recoveryTrigger}
+$triggers = @($logonTrigger, $recoveryTrigger)
 $principal = New-ScheduledTaskPrincipal -UserId $userSid -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 if ($null -eq $task) {
-  Register-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $config.description -ErrorAction Stop | Out-Null
+  Register-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description $config.description -ErrorAction Stop | Out-Null
 } else {
   Assert-Owned (Read-Task)
-  Register-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $config.description -Force -ErrorAction Stop | Out-Null
+  Register-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description $config.description -Force -ErrorAction Stop | Out-Null
+}`;
+    case 'repair':
+      return `if ($null -eq $task) { throw 'WID autostart is not installed. Run wid autostart install first.' }
+if (!(Test-RecoverySchedule $task)) {
+  $recoveryTrigger = ${recoveryTrigger}
+  $triggers = @($task.Triggers) + $recoveryTrigger
+  Set-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Trigger $triggers -ErrorAction Stop | Out-Null
 }`;
     case 'start':
       return `if ($null -eq $task) { throw 'WID autostart is not installed. Run wid autostart install first.' }
@@ -164,6 +190,9 @@ export class WindowsAutostart {
   install() {
     return this.run('install');
   }
+  repair() {
+    return this.run('repair');
+  }
   start() {
     return this.run('start');
   }
@@ -190,7 +219,8 @@ export class WindowsAutostart {
       status.taskName !== `WID-${this.config.instanceId}` ||
       typeof status.installed !== 'boolean' ||
       typeof status.running !== 'boolean' ||
-      typeof status.state !== 'string'
+      typeof status.state !== 'string' ||
+      (status.recoveryScheduled !== undefined && typeof status.recoveryScheduled !== 'boolean')
     )
       throw new Error('Windows autostart returned an invalid response.');
     return status;

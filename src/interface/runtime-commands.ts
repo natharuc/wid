@@ -120,6 +120,10 @@ export async function autostartCommand(directory: string, command?: string) {
     console.log({ ...(await manager.status()), desired: await readDesiredState(directory) });
     return;
   }
+  if (command === 'repair') {
+    console.log(await manager.repair());
+    return;
+  }
   if (command === 'remove') {
     await manager.status();
     await setDesiredState(directory, 'stopped');
@@ -127,7 +131,8 @@ export async function autostartCommand(directory: string, command?: string) {
     console.log(await manager.remove());
     return;
   }
-  if (command !== 'install') throw new Error('Use wid autostart install, status or remove.');
+  if (command !== 'install')
+    throw new Error('Use wid autostart install, status, repair or remove.');
   if (process.env.WID_DATABASE_URL)
     throw new Error(
       'Autostart does not persist database credentials. Remove the process-only WID_DATABASE_URL setting before installing embedded-database autostart.',
