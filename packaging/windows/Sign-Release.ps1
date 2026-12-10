@@ -3,7 +3,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
-$version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+$manifest = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
+$version = $manifest.version
 if ($env:WID_RELEASE_TAG -cne "v$version") { throw 'The Git tag must match the WID package version.' }
 if (!$env:WID_SIGNING_PFX -or !$env:WID_SIGNING_PASSWORD) {
     throw 'The Windows release requires the WID code-signing certificate and password.'
@@ -50,8 +51,9 @@ try {
     }
     & (Join-Path $PSScriptRoot 'Test-Msi.ps1') -MsiPath $msi
     $packageDirectory = Split-Path -Parent $msi
-    $npmPackageName = npm pack --ignore-scripts --silent --pack-destination $packageDirectory
+    npm pack --ignore-scripts --silent --pack-destination $packageDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Packaging the npm release failed.' }
+    $npmPackageName = "$($manifest.name.TrimStart('@').Replace('/', '-'))-$version.tgz"
     Move-Item -LiteralPath (Join-Path $packageDirectory $npmPackageName) -Destination (Join-Path $packageDirectory 'wid.tgz') -ErrorAction Stop
 } finally {
     [Array]::Clear($pfx, 0, $pfx.Length)
