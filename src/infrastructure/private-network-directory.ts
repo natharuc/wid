@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -48,35 +48,28 @@ export class PrivateNetworkDirectory {
   }
 
   async create() {
-    const created = await mkdir(this.path)
-      .then(() => true)
-      .catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'EEXIST') return false;
-        throw error;
-      });
-    if (created) await this.checkWindowsPermissions(true);
-    await this.verify();
+    await this.checkWindowsPermissions(true);
+    this.verification = Promise.resolve();
   }
 
-  private async checkWindowsPermissions(created = false) {
+  private async checkWindowsPermissions(create = false) {
     if (process.platform !== 'win32') throw new Error('Network snapshots require Windows.');
     const path = Buffer.from(this.path, 'utf8').toString('base64');
     const script = `
 $ErrorActionPreference = 'Stop'
 $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${path}'))
-$directory = [IO.DirectoryInfo]::new($path)
-if (!$directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 2 }
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl = $directory.GetAccessControl()
-if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 3 }
-if (${created ? '$true' : '$false'}) {
+if (${create ? '$true' : '$false'}) {
   $private = [Security.AccessControl.DirectorySecurity]::new()
   $private.SetOwner($sid)
   $private.SetAccessRuleProtection($true, $false)
   $private.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-  $directory.SetAccessControl($private)
-  $acl = $directory.GetAccessControl()
+  [IO.Directory]::CreateDirectory($path, $private) | Out-Null
 }
+$directory = [IO.DirectoryInfo]::new($path)
+if (!$directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 2 }
+$acl = $directory.GetAccessControl()
+if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 3 }
 $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
 if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1) { exit 4 }
 $rule = $rules[0]
