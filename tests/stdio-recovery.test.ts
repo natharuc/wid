@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer as createNetServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -100,11 +100,27 @@ async function stopBackend(url: string, directory: string) {
   }, `Temporary backend did not stop; preserving ${directory}.`);
 }
 
-async function connect(directory: string) {
+function isolatedRecoveryArgs(directory: string) {
+  const stdioModule = pathToFileURL(join(build, 'interface/stdio.js')).href;
+  const runtimeModule = pathToFileURL(join(build, 'runtime.js')).href;
+  // The real bridge still launches the backend; only the OS scheduler is outside this fixture.
+  const entryPoint = `
+    import { runStdio } from ${JSON.stringify(stdioModule)};
+    import { ensureServer } from ${JSON.stringify(runtimeModule)};
+    await runStdio(process.argv[1], 'codex', (directory) =>
+      ensureServer(directory, { autostart: false }));
+  `;
+  return ['--input-type=module', '-e', entryPoint, '--', directory];
+}
+
+async function connect(
+  directory: string,
+  args = [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory],
+) {
   const client = new Client({ name: 'wid-recovery-test', version: '1.0.0' });
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory],
+    args,
     env: getDefaultEnvironment(),
     stderr: 'pipe',
   });
@@ -148,7 +164,7 @@ async function session() {
       await network.provisionAccessKey();
       await network.saveSettings(defaultNetworkSettings);
     }
-    connected = await connect(directory);
+    connected = await connect(directory, isolatedRecoveryArgs(directory));
   } catch (error) {
     await stopBackend(url, directory);
     await rm(directory, { recursive: true });

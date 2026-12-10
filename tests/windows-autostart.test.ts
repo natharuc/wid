@@ -189,25 +189,6 @@ if ($setup.fixture.existing) {
     'logon' {$script:task.Principal.LogonType='S4U'}
   }
 }
-function New-Object {
-  param([string]$ComObject)
-  if ($ComObject -ne 'Schedule.Service') { throw 'Expected the Task Scheduler service.' }
-  $scheduler = [pscustomobject]@{}
-  $scheduler | Add-Member ScriptMethod Connect {}
-  $scheduler | Add-Member ScriptMethod GetFolder {
-    param([string]$Path)
-    if ($Path -ne '\\') { throw 'Expected the root task folder.' }
-    return $this
-  }
-  $scheduler | Add-Member ScriptMethod GetTask {
-    param([string]$TaskName)
-    if ($TaskName -ne $setup.definition.taskName) { throw 'Expected the exact WID task name.' }
-    if ($setup.fixture.denied) { throw [UnauthorizedAccessException]::new('Access is denied.') }
-    if ($null -eq $script:task) { throw [IO.FileNotFoundException]::new('Not found.') }
-    return $script:task
-  }
-  return $scheduler
-}
 function Get-ScheduledTask {
   [CmdletBinding()]param([string]$TaskName,[string]$TaskPath)
   if ($setup.fixture.denied) {Write-Error -Message 'Access is denied.' -ErrorId 'NativeAccessDenied' -Category PermissionDenied}

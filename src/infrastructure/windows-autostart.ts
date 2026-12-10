@@ -88,15 +88,7 @@ $ProgressPreference = 'SilentlyContinue'
 ${readConfig(definition)}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $userSid = $identity.User.Value
-$scheduler = New-Object -ComObject 'Schedule.Service'
-$scheduler.Connect()
-$taskFolder = $scheduler.GetFolder('\\')
 function Read-Task {
-  try { [void]$taskFolder.GetTask($config.taskName) }
-  catch {
-    if ($_.Exception.GetBaseException() -is [IO.FileNotFoundException]) { return $null }
-    throw
-  }
   try { return Get-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -ErrorAction Stop }
   catch {
     if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $null }

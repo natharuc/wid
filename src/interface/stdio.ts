@@ -5,14 +5,18 @@ import type { AgentId } from '../infrastructure/settings.js';
 import { makeMcp } from './mcp.js';
 import type { NetworkMcpGateway } from './network-mcp.js';
 import type { Source } from '../domain/work.js';
-export async function runStdio(directory: string, agent: AgentId) {
-  let url = await ensureServer(directory);
+export async function runStdio(
+  directory: string,
+  agent: AgentId,
+  connectBackend: (directory: string) => Promise<string> = ensureServer,
+) {
+  let url = await connectBackend(directory);
   let generation = 0;
   let recovery: Promise<void> | undefined;
 
   async function recover(failedGeneration: number) {
     if (failedGeneration !== generation) return;
-    recovery ??= ensureServer(directory)
+    recovery ??= connectBackend(directory)
       .then((nextUrl) => {
         url = nextUrl;
         generation++;
