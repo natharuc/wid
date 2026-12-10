@@ -12,7 +12,11 @@ if (Get-Service -Name 'WID' -ErrorAction SilentlyContinue) {
 $package = (Resolve-Path -LiteralPath $MsiPath).ProviderPath
 $windowsInstaller = Join-Path $env:WINDIR 'System32\msiexec.exe'
 function Invoke-Msi([string] $operation) {
-    $action = Start-Process -FilePath $windowsInstaller -ArgumentList @($operation,"`"$package`"",'/qn','/norestart') -WindowStyle Hidden -Wait -PassThru
+    $action = Start-Process -FilePath $windowsInstaller -ArgumentList @($operation,"`"$package`"",'/qn','/norestart') -WindowStyle Hidden -PassThru
+    if (!$action.WaitForExit(120000)) {
+        $action.Kill()
+        throw "Windows Installer did not finish operation $operation within two minutes."
+    }
     if ($action.ExitCode -notin @(0,3010)) { throw "Windows Installer failed with exit code $($action.ExitCode)." }
 }
 

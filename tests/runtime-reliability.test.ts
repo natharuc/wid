@@ -6,6 +6,9 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeLog } from '../src/infrastructure/runtime-log.js';
 import { NetworkFiles } from '../src/infrastructure/network-files.js';
 import { defaultNetworkSettings } from '../src/domain/network-snapshot.js';
@@ -68,6 +71,59 @@ test('runtime desired state is explicit and stopped prevents automatic startup',
     await rm(directory, { recursive: true });
   }
 });
+
+test(
+  'desired state survives a brief Windows sharing violation',
+  { skip: process.platform !== 'win32', timeout: 10_000 },
+  async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), 'wid-runtime-state-lock-'));
+    await setDesiredState(directory, 'running');
+    const command = `
+      $ErrorActionPreference = 'Stop'
+      $state = [IO.File]::Open($env:WID_TEST_STATE_FILE, 'Open', 'Read', 'Read')
+      try {
+        [Console]::WriteLine('locked')
+        [void][Console]::ReadLine()
+      } finally { $state.Dispose() }
+    `;
+    const shell = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const lock = spawn(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(command, 'utf16le').toString('base64'),
+      ],
+      {
+        env: { ...process.env, WID_TEST_STATE_FILE: join(directory, 'service-state.json') },
+        windowsHide: true,
+      },
+    );
+    const exited = once(lock, 'close');
+    t.after(async () => {
+      lock.stdin.end();
+      await exited;
+      await rm(directory, { recursive: true });
+    });
+    const [ready] = await Promise.race([once(lock.stdout, 'data'), exited]);
+    assert.match(String(ready), /locked/);
+    const written = setDesiredState(directory, 'stopped');
+    void written.catch(() => {});
+    await delay(130);
+    assert.equal(await readDesiredState(directory), 'running');
+    lock.stdin.end();
+    await written;
+    assert.equal(await readDesiredState(directory), 'stopped');
+    assert.deepEqual(await readdir(directory), ['service-state.json']);
+  },
+);
 
 test('diagnostic logs rotate in bounded role files and redact connection credentials', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wid-runtime-log-'));

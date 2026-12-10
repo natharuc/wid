@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { contentProtectionMode, type PromptProtectionAgent } from '../domain/content-alert.js';
 export const agentIds = ['codex', 'claude', 'cursor', 'copilot', 'gemini', 'opencode'] as const;
@@ -55,11 +56,34 @@ export async function atomicWrite(path: string, content: string) {
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temp, content, { mode: 0o600 });
-    await rename(temp, path);
+    await replaceFile(temp, path);
   } finally {
     await rm(temp, { force: true });
   }
 }
+
+const sharingRetryDelaysMs = [25, 75, 200, 400];
+
+async function replaceFile(source: string, target: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const retryDelay = sharingRetryDelaysMs[attempt];
+      if (
+        process.platform !== 'win32' ||
+        retryDelay === undefined ||
+        !['EACCES', 'EPERM', 'EBUSY'].includes(code ?? '')
+      ) {
+        throw error;
+      }
+      await delay(retryDelay);
+    }
+  }
+}
+
 export class SettingsStore {
   private queue: Promise<unknown> = Promise.resolve();
   constructor(readonly directory: string) {}

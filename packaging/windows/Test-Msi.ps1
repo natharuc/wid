@@ -42,7 +42,11 @@ if ($removePrevious -le $initialize -or $removePrevious -ge $finalize) {
 $extraction = Join-Path (Split-Path -Parent $package) 'administrative-image'
 if (Test-Path -LiteralPath $extraction) { throw 'The administrative image path is already in use.' }
 $windowsInstaller = Join-Path $env:WINDIR 'System32\msiexec.exe'
-$extracted = Start-Process -FilePath $windowsInstaller -ArgumentList @('/a',"`"$package`"","TARGETDIR=`"$extraction`"",'/qn') -WindowStyle Hidden -Wait -PassThru
+$extracted = Start-Process -FilePath $windowsInstaller -ArgumentList @('/a',"`"$package`"","TARGETDIR=`"$extraction`"",'/qn') -WindowStyle Hidden -PassThru
+if (!$extracted.WaitForExit(120000)) {
+    $extracted.Kill()
+    throw 'MSI administrative extraction did not finish within two minutes.'
+}
 if ($extracted.ExitCode -ne 0) { throw "MSI administrative extraction failed ($($extracted.ExitCode))." }
 $service = @(Get-ChildItem -LiteralPath $extraction -Recurse -Filter 'Wid.Service.exe')
 if ($service.Count -ne 1) { throw 'The service executable was not packaged exactly once.' }

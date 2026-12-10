@@ -33,12 +33,15 @@ jobs:
           dotnet tool install --global wix --version 6.0.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           wix extension add --global WixToolset.Util.wixext/6.0.2
-      - name: Build and validate Windows MSI
+      - name: Build Windows MSI
         shell: pwsh
-        run: |
-          ./packaging/windows/Build-Msi.ps1
-          ./packaging/windows/Test-Msi.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
-          ./packaging/windows/Test-ServiceInstall.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
+        run: ./packaging/windows/Build-Msi.ps1
+      - name: Verify MSI contents
+        shell: pwsh
+        run: ./packaging/windows/Test-Msi.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
+      - name: Install and verify Windows service
+        shell: pwsh
+        run: ./packaging/windows/Test-ServiceInstall.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
       - uses: actions/upload-artifact@v4
         with:
           name: wid-windows-x64-build
