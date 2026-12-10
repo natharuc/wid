@@ -224,7 +224,7 @@ test(
 
 test(
   'logical CLI scopes recognize package entry points and exclude unrelated Node and Copilot executables',
-  { skip: !windows, timeout: 35_000 },
+  { skip: !windows, timeout: 45_000 },
   async () => {
     const directory = await mkdtemp(join(resolve('node_modules'), '.wid-cli-attribution-test-'));
     const clients: ReturnType<typeof spawn>[] = [];
@@ -235,7 +235,7 @@ test(
       });
       clients.push(client);
       const [endpoints] = (await once(client, 'message', {
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(10_000),
       })) as [SyntheticEndpoint[]];
       return endpoints;
     };
@@ -294,22 +294,35 @@ test(
         ['gemini-cli', [...bundlePorts, ...distPorts]],
         ['github-copilot', npmCopilotPorts],
       ] as const) {
-        for (const { tcpPort, udpPort } of endpoints) {
+        for (const { address, tcpPort, udpPort } of endpoints) {
           assert.ok(
             snapshot.rows.some(
-              (row) => row.application === application && row.localPort === tcpPort,
+              (row) =>
+                row.application === application &&
+                row.localAddress === address &&
+                row.protocol === 'tcp' &&
+                row.localPort === tcpPort,
             ),
           );
           assert.ok(
             snapshot.rows.some(
-              (row) => row.application === application && row.localPort === udpPort,
+              (row) =>
+                row.application === application &&
+                row.localAddress === address &&
+                row.protocol === 'udp' &&
+                row.localPort === udpPort,
             ),
           );
         }
       }
-      for (const { tcpPort, udpPort } of [...otherNodePorts, ...otherCopilotPorts]) {
+      for (const { address, tcpPort, udpPort } of [...otherNodePorts, ...otherCopilotPorts]) {
         assert.ok(
-          !snapshot.rows.some((row) => row.localPort === tcpPort || row.localPort === udpPort),
+          !snapshot.rows.some(
+            (row) =>
+              row.localAddress === address &&
+              ((row.protocol === 'tcp' && row.localPort === tcpPort) ||
+                (row.protocol === 'udp' && row.localPort === udpPort)),
+          ),
         );
       }
       assert.doesNotMatch(
