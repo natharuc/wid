@@ -50,8 +50,10 @@ async function runPowerShell(script: string): Promise<string> {
     );
     return result.stdout.trim();
   } catch (error) {
-    const failure = error as Error & { stderr?: string; code?: unknown };
-    const detail = failure.stderr?.trim().slice(0, 2000) || String(failure.code ?? 'unknown error');
+    const failure = error as Error & { stderr?: string; code?: unknown; killed?: boolean };
+    const detail = failure.killed
+      ? 'the Task Scheduler command did not finish within 20 seconds'
+      : failure.stderr?.trim().slice(0, 2000) || String(failure.code ?? failure.message);
     throw new Error(`Windows autostart command failed: ${detail}`, { cause: error });
   }
 }
@@ -86,7 +88,15 @@ $ProgressPreference = 'SilentlyContinue'
 ${readConfig(definition)}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $userSid = $identity.User.Value
+$scheduler = New-Object -ComObject 'Schedule.Service'
+$scheduler.Connect()
+$taskFolder = $scheduler.GetFolder('\\')
 function Read-Task {
+  try { [void]$taskFolder.GetTask($config.taskName) }
+  catch {
+    if ($_.Exception.GetBaseException() -is [IO.FileNotFoundException]) { return $null }
+    throw
+  }
   try { return Get-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -ErrorAction Stop }
   catch {
     if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $null }
@@ -127,8 +137,7 @@ function Write-Status($task) {
 $task = Read-Task
 Assert-Owned $task
 ${operationScript(operation)}
-$result = Read-Task
-Assert-Owned $result
+${operation === 'status' ? '$result = $task' : '$result = Read-Task\nAssert-Owned $result'}
 ${operation === 'install' || operation === 'start' ? "if ($null -eq $result) { throw 'WID scheduled task was not available after the operation.' }" : ''}
 ${operation === 'install' || operation === 'repair' ? "if (!(Test-RecoverySchedule $result)) { throw 'WID recovery trigger was not registered.' }" : ''}
 Write-Status $result
