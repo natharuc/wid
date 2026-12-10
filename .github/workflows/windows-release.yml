@@ -81,5 +81,5 @@ jobs:
           WID_RELEASE_TAG: ${{ github.ref_name }}
         shell: pwsh
         run: |
-          gh release create $env:WID_RELEASE_TAG --verify-tag --generate-notes --repo $env:GITHUB_REPOSITORY ./artifacts/windows/wid-windows-x64.msi ./artifacts/windows/wid.tgz
+          gh release create $env:WID_RELEASE_TAG --verify-tag --generate-notes --repo $env:GITHUB_REPOSITORY ./artifacts/windows/wid-windows-x64.msi ./artifacts/windows/wid.tgz ./packaging/windows/wid-publisher.cer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
