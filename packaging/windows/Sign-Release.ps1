@@ -33,7 +33,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'Build-Msi.ps1') -PublisherSha256 $publisher
     $msi = Join-Path $root 'artifacts\windows\wid-windows-x64.msi'
-    & $signTool.FullName sign /sha1 $cert[0].Thumbprint /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $msi
+    & $signTool.FullName sign /sha1 $cert[0].Thumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $msi
     if ($LASTEXITCODE -ne 0) { throw 'The Windows MSI could not be signed.' }
     if ($cert[0].Subject -eq $cert[0].Issuer) {
         $rootEntry = "Cert:\LocalMachine\Root\$($cert[0].Thumbprint)"
