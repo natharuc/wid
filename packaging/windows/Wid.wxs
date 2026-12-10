@@ -1,7 +1,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="WID" Manufacturer="WID" Version="$(var.Version)" Scope="perMachine"
            UpgradeCode="9C78B6DD-06D1-411A-9BEC-AA74BCA2937F">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of WID is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of WID is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="WID_OWNER_SID" Secure="yes">
       <RegistrySearch Id="ExistingWidOwner" Root="HKLM" Key="Software\WID\Service"

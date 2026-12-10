@@ -26,6 +26,18 @@ if ((Read-MsiValue "SELECT Name FROM ServiceControl WHERE Name='WID'") -ne 'WID'
 if ((Read-MsiValue "SELECT Value FROM Property WHERE Property='UpgradeCode'") -ne '{9C78B6DD-06D1-411A-9BEC-AA74BCA2937F}') {
     throw 'The WID upgrade identity is missing or changed.'
 }
+function Read-ExecuteSequence([string] $action) {
+    $sequence = Read-MsiValue "SELECT Sequence FROM InstallExecuteSequence WHERE Action='$action'"
+    if (!$sequence) { throw "The MSI is missing the $action action." }
+    return [int]$sequence
+}
+
+$initialize = Read-ExecuteSequence 'InstallInitialize'
+$removePrevious = Read-ExecuteSequence 'RemoveExistingProducts'
+$finalize = Read-ExecuteSequence 'InstallFinalize'
+if ($removePrevious -le $initialize -or $removePrevious -ge $finalize) {
+    throw 'The previous WID version must be removed inside the installation transaction.'
+}
 
 $extraction = Join-Path (Split-Path -Parent $package) 'administrative-image'
 if (Test-Path -LiteralPath $extraction) { throw 'The administrative image path is already in use.' }
@@ -39,4 +51,4 @@ $node = Join-Path $service[0].DirectoryName 'runtime\node.exe'
 if ((& $node $application --version) -ne $version -or $LASTEXITCODE -ne 0) {
     throw 'The packaged Node runtime cannot load the expected WID application.'
 }
-Write-Output "Verified WID MSI $version, service registration tables, and extracted application."
+Write-Output "Verified WID MSI $version, service registration, transactional upgrade, and extracted application."
