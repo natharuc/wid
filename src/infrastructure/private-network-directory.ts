@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstat, readFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 
 const execute = promisify(execFile);
 
@@ -54,6 +55,19 @@ export class PrivateNetworkDirectory {
 
   private async checkWindowsPermissions(create = false) {
     if (process.platform !== 'win32') throw new Error('Network snapshots require Windows.');
+    const nativeRuntime = windowsRuntimeExecutable();
+    if (nativeRuntime) {
+      try {
+        await runWindowsRuntime(
+          nativeRuntime,
+          [create ? 'create-private-directory' : 'verify-private-directory', this.path],
+          { timeout: 10_000 },
+        );
+      } catch (error) {
+        throw new Error('Could not verify owner-only storage for network snapshots.', { cause: error });
+      }
+      return;
+    }
     const path = Buffer.from(this.path, 'utf8').toString('base64');
     const script = `
 $ErrorActionPreference = 'Stop'

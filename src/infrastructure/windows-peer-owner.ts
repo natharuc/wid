@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 
 export interface TcpPeerEndpoints {
   localAddress: string;
@@ -73,10 +74,13 @@ export async function verifyWindowsPeerOwner(peer: TcpPeerEndpoints): Promise<bo
   )
     return false;
 
-  const script = Buffer.from(peerOwnerProof(peer.localPort, peer.remotePort), 'utf16le').toString(
-    'base64',
-  );
   try {
+    const nativeRuntime = windowsRuntimeExecutable();
+    if (nativeRuntime)
+      return (await runWindowsRuntime(nativeRuntime, ['verify-peer', String(peer.localPort), String(peer.remotePort)], {
+        timeout: 10_000,
+      })) === 'true';
+    const script = Buffer.from(peerOwnerProof(peer.localPort, peer.remotePort), 'utf16le').toString('base64');
     const { stdout } = await run(
       powershell,
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script],

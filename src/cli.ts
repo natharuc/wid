@@ -33,7 +33,10 @@ import { runPromptProtectionHook } from './interface/prompt-protection-hook.js';
 import {
   promptProtectionHookCommand,
   installPromptProtectionHook,
+  installMcpPromptHook,
+  migrateMcpPromptHook,
 } from './infrastructure/prompt-protection-config.js';
+import { usesWindowsService } from './infrastructure/windows-runtime.js';
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -84,6 +87,20 @@ async function main() {
     case 'service-resume':
       await setDesiredState(directory, 'running');
       break;
+    case 'service-migrate-agents': {
+      if (!usesWindowsService()) throw new Error('Run this command with the installed Windows service runtime.');
+      const config = await settings.read();
+      for (const agent of agentIds) {
+        const protectionAgent = promptProtectionAgent.safeParse(agent);
+        const protectionEnabled = protectionAgent.success && config[promptProtectionSetting[protectionAgent.data]] !== 'off';
+        if (config.agents[agent] || protectionEnabled) await agents.setEnabled(agent, true, true);
+        if (protectionAgent.success) {
+          if (protectionEnabled) await installMcpPromptHook(protectionAgent.data);
+          else await migrateMcpPromptHook(protectionAgent.data);
+        }
+      }
+      break;
+    }
     case 'autostart':
       await autostartCommand(directory, target);
       break;
@@ -146,10 +163,11 @@ async function main() {
         const mode = contentProtectionMode.parse(positionals[2]);
         if (mode !== 'off') {
           if (process.platform !== 'win32') throw new Error('WID content hooks require Windows.');
-          await installPromptProtectionHook(
-            agent,
-            promptProtectionHookCommand(agent, process.execPath, cliPath, directory),
-          );
+          if (usesWindowsService()) await installMcpPromptHook(agent);
+          else await installPromptProtectionHook(
+              agent,
+              promptProtectionHookCommand(agent, process.execPath, cliPath, directory),
+            );
         }
         await settings.update((current) => ({
           ...current,

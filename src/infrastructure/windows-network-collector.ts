@@ -7,6 +7,7 @@ import {
   networkRowLimit,
 } from '../domain/network-snapshot.js';
 import { collectPhysicalAdapterCounters } from './windows-machine-network-counters.js';
+import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 
 const maxProcesses = 128;
 const snapshotTimeoutMs = 12_000;
@@ -277,24 +278,27 @@ export class WindowsNetworkCollector {
   }
 
   private async collectSockets(names: readonly string[], signal?: AbortSignal) {
-    const encoded = Buffer.from(snapshotScript(names, this.processIds), 'utf16le').toString(
-      'base64',
-    );
+    const timeout = names.some((name) => packageScopes.includes(name))
+      ? packageSnapshotTimeoutMs
+      : snapshotTimeoutMs;
+    const nativeRuntime = windowsRuntimeExecutable();
     let stdout: string;
     try {
-      ({ stdout } = await execute(
-        powerShellPath,
-        ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-        {
-          windowsHide: true,
-          encoding: 'utf8',
-          timeout: names.some((name) => packageScopes.includes(name))
-            ? packageSnapshotTimeoutMs
-            : snapshotTimeoutMs,
+      if (nativeRuntime) {
+        const input = Buffer.from(JSON.stringify({ names, processIds: this.processIds })).toString('base64');
+        stdout = await runWindowsRuntime(nativeRuntime, ['snapshot', input], {
+          timeout,
           maxBuffer: 128 * 1024,
           signal,
-        },
-      ));
+        });
+      } else {
+        const encoded = Buffer.from(snapshotScript(names, this.processIds), 'utf16le').toString('base64');
+        ({ stdout } = await execute(
+          powerShellPath,
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+          { windowsHide: true, encoding: 'utf8', timeout, maxBuffer: 128 * 1024, signal },
+        ));
+      }
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
       const failure = error as { code?: number | string; killed?: boolean };
@@ -302,7 +306,7 @@ export class WindowsNetworkCollector {
       if (failure.code === 2) throw new Error('An interactive Windows user session is required.');
       if (failure.code === 3)
         throw new Error('Windows denied access to network snapshot metadata.');
-      throw new Error('Windows could not provide network snapshot metadata.');
+      throw new Error('Windows could not provide network snapshot metadata.', { cause: error });
     }
     try {
       const snapshot = networkCollectionSchema.parse(JSON.parse(stdout));

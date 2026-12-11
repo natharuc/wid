@@ -35,7 +35,12 @@ const estimateSchema = z.object({
   idempotencyKey: z.string().min(1).max(200),
   ...identity,
 });
-export function makeMcp(gateway: WorkGateway, agent: string, network?: NetworkMcpGateway) {
+export function makeMcp(
+  gateway: WorkGateway,
+  agent: string,
+  network?: NetworkMcpGateway,
+  protectPrompt?: (prompt: string) => Promise<unknown>,
+) {
   const server = new McpServer({ name: 'wid', version: VERSION }, { instructions: rules });
   const result = async (action: () => Promise<unknown>) => {
     try {
@@ -151,6 +156,17 @@ export function makeMcp(gateway: WorkGateway, agent: string, network?: NetworkMc
     },
     () => result(() => gateway.contexts()),
   );
+  if (protectPrompt) {
+    server.registerTool(
+      'wid_check_local_prompt',
+      {
+        description: 'Run the configured local UserPromptSubmit check. Returns a decision without including the prompt.',
+        inputSchema: { prompt: z.string() },
+        annotations: { openWorldHint: false },
+      },
+      ({ prompt }) => result(() => protectPrompt(prompt)),
+    );
+  }
   if (network) {
     const reports: Array<{ name: string; kind: NetworkMcpKind; description: string }> = [
       {

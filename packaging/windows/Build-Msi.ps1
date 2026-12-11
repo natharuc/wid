@@ -36,6 +36,10 @@ try {
     $service = Join-Path $payload 'Wid.Service.exe'
     & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "/out:$service" $nativeSources
     if ($LASTEXITCODE -ne 0) { throw 'Windows service compilation failed.' }
+    $runtimeSources = @(Get-ChildItem -LiteralPath (Join-Path $repository 'native\windows-runtime') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+    $runtimeExecutable = Join-Path $runtime.FullName 'Wid.WindowsRuntime.exe'
+    & $compiler /nologo /target:exe /platform:x64 /optimize+ /r:System.Management.dll /r:System.Web.Extensions.dll "/out:$runtimeExecutable" $runtimeSources (Join-Path $nativePath 'WindowsPackageVerification.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Windows runtime compilation failed.' }
     Copy-Item -LiteralPath $node -Destination (Join-Path $runtime.FullName 'node.exe')
     $nodeVersion = & $node --version
     if ($nodeVersion -notmatch '^v\d+\.\d+\.\d+$') { throw 'Only official Node.js release versions can be packaged.' }

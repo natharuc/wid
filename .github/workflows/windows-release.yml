@@ -39,6 +39,11 @@ jobs:
       - name: Verify MSI contents
         shell: pwsh
         run: ./packaging/windows/Test-Msi.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
+      - name: Test native Windows runtime
+        shell: pwsh
+        run: |
+          $env:WID_WINDOWS_RUNTIME_EXE = (Resolve-Path ./artifacts/windows/payload/runtime/Wid.WindowsRuntime.exe).ProviderPath
+          node --import tsx --test tests/windows-network-collector.test.ts tests/windows-peer-owner.test.ts tests/runtime-reliability.test.ts
       - name: Install and verify Windows service
         shell: pwsh
         run: ./packaging/windows/Test-ServiceInstall.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi

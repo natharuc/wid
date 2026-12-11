@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 import {
   networkCollectionSchema,
   networkPhysicalAdapterLimit,
@@ -54,6 +55,13 @@ if ($adapters.Count -gt 0) {
 
 export async function collectPhysicalAdapterCounters(signal?: AbortSignal) {
   try {
+    const nativeRuntime = windowsRuntimeExecutable();
+    if (nativeRuntime) {
+      const stdout = await runWindowsRuntime(nativeRuntime, ['adapter-counters'], {
+        timeout: 8_000, maxBuffer: 8 * 1024, signal,
+      });
+      return adapterCounterSample.parse(JSON.parse(stdout));
+    }
     const encoded = Buffer.from(counterScript, 'utf16le').toString('base64');
     const { stdout } = await execute(
       powerShellPath,

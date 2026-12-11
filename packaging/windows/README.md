@@ -1,6 +1,6 @@
 # Windows installation and releases
 
-The x64 MSI installs WID in Program Files and registers the **WID** Windows service. The Service Control Manager restarts the service after a failure. The service host starts the Node runtime without a console and uses the installing user's interactive Windows token. WID keeps its journal in that user's data directory. The host waits for the owner to sign in before starting the worker. Uninstalling the MSI preserves the journal.
+The x64 MSI installs WID in Program Files and registers the **WID** Windows service. The Service Control Manager restarts the service after a failure. The service host starts the Node runtime without a console and uses the installing user's interactive Windows token. The installed runtime uses Windows APIs for network metadata, permissions, process ownership and update verification without launching PowerShell or Command Prompt. WID keeps its journal in that user's data directory. The host waits for the owner to sign in before starting the worker. Uninstalling the MSI preserves the journal.
 
 ## Build and validate
 
@@ -37,7 +37,9 @@ if ($signer -ne $expected) {
 }
 ```
 
-Start the signed MSI as the Windows account that owns the journal and accept Windows elevation. On a legacy installation, retire its WID Scheduled Task through the previous installation's `wid autostart remove` command before starting the new service. Then run the installed `runtime/node.exe app/dist/server/cli.js service-resume` as the journal owner to clear the previous paused state. Verify `Get-Service WID` and `http://127.0.0.1:4318/health` before changing agent configuration. The package preserves the journal directory and the local service port.
+Start the signed MSI as the Windows account that owns the journal and accept Windows elevation. During a migration, stop the old WID Scheduled Task and its worker so the Windows service can open the same journal. If you stopped WID explicitly, run the installed `runtime/node.exe app/dist/server/cli.js service-resume` as the journal owner. Verify `Get-Service WID` and `http://127.0.0.1:4318/health` before removing the old scheduled task. The package preserves the journal directory and the local service port.
+
+Run the installed `runtime/node.exe app/dist/server/cli.js service-migrate-agents` as the journal owner to point existing WID MCP clients at the installed runtime. The command converts WID prompt protection hooks to MCP tool hooks in supported Codex and Claude Code versions. Reconnect the clients so they load the new executable and hook configuration. Codex may ask you to review the changed hook.
 
 ## Signed releases and updates
 

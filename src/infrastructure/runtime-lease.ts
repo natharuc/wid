@@ -6,6 +6,7 @@ import { join, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { instanceId } from './runtime-identity.js';
+import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 
 const execute = promisify(execFile);
 export type RuntimeLeaseOwner = { pid: number; token: string; birth?: string };
@@ -20,6 +21,13 @@ async function processIdentity(pid: number): Promise<ProcessIdentity> {
   }
   try {
     if (process.platform === 'win32') {
+      const nativeRuntime = windowsRuntimeExecutable();
+      if (nativeRuntime) {
+        const birth = JSON.parse(await runWindowsRuntime(nativeRuntime, ['birth', String(pid)], {
+          timeout: 5000,
+        })) as string;
+        return { alive: true, birth, startedAt: Date.parse(birth) };
+      }
       const command = `$p=Get-Process -Id ${pid} -ErrorAction Stop;$p.StartTime.ToUniversalTime().ToString('O')`;
       const { stdout } = await execute(
         win32.join(

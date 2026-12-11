@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { WindowsAutostart } from '../infrastructure/windows-autostart.js';
+import { usesWindowsService } from '../infrastructure/windows-runtime.js';
 import { runtimeLeaseOwner } from '../infrastructure/runtime-lease.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -92,6 +93,7 @@ export async function startRuntime(directory: string, background: boolean) {
   await setDesiredState(directory, 'running');
   if (
     background ||
+    usesWindowsService() ||
     (process.platform === 'win32' && (await autostart(directory).status()).installed)
   )
     console.log(await ensureServer(directory));
@@ -115,6 +117,9 @@ export async function runtimeStatus(directory: string) {
 }
 
 export async function autostartCommand(directory: string, command?: string) {
+  if (usesWindowsService()) {
+    throw new Error('The MSI manages WID through Windows Services.');
+  }
   const manager = autostart(directory);
   if (command === 'status') {
     console.log({ ...(await manager.status()), desired: await readDesiredState(directory) });

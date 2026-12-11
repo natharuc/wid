@@ -16,6 +16,7 @@ import { RuntimeLog, diagnosticError } from './infrastructure/runtime-log.js';
 import { readDesiredState } from './infrastructure/runtime-state.js';
 import { superviseRuntime, type SupervisorOptions } from './infrastructure/runtime-supervisor.js';
 import { WindowsAutostart } from './infrastructure/windows-autostart.js';
+import { usesWindowsService } from './infrastructure/windows-runtime.js';
 import { NetworkFiles } from './infrastructure/network-files.js';
 import { NetworkSnapshots } from './application/network-snapshots.js';
 import { WindowsNetworkCollector } from './infrastructure/windows-network-collector.js';
@@ -288,8 +289,9 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
   if (executable.endsWith('.ts') && !options.nodeArgs?.length)
     throw new Error('Run npm run build before starting in the background.');
   const log = new RuntimeLog(directory);
+  const managedByWindows = usesWindowsService();
   const autostart =
-    options.autostart === false
+    managedByWindows || options.autostart === false
       ? undefined
       : (options.autostart ??
         (process.platform === 'win32'
@@ -301,7 +303,9 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
             })
           : undefined));
   let failure: Error | undefined;
-  if (autostart && (await autostart.status()).installed) {
+  if (managedByWindows) {
+    await log.write('windows_service_readiness_requested');
+  } else if (autostart && (await autostart.status()).installed) {
     await log.write('scheduled_supervisor_start_requested');
     await autostart.start();
   } else {
@@ -333,6 +337,9 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
     await delay(options.pollIntervalMs ?? 250);
   }
   await log.write('background_start_timeout');
+  if (managedByWindows) {
+    throw new Error('The WID Windows service did not become ready. Check its status in Windows Services.');
+  }
   throw new Error(
     'WID did not start. Check logs/backend.jsonl and logs/client.jsonl in its data directory for startup diagnostics.',
   );

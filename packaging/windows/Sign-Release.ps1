@@ -49,6 +49,11 @@ try {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $cert[0].Thumbprint) {
         throw 'Windows did not validate the signed MSI against the WID publisher.'
     }
+    $verifier = Join-Path $root 'artifacts\windows\payload\runtime\Wid.WindowsRuntime.exe'
+    $verified = & $verifier verify-package $msi $publisher $version
+    if ($LASTEXITCODE -ne 0 -or $verified -ne 'true') {
+        throw 'The native WID updater rejected the signed MSI.'
+    }
     & (Join-Path $PSScriptRoot 'Test-Msi.ps1') -MsiPath $msi
     $packageDirectory = Split-Path -Parent $msi
     npm pack --ignore-scripts --silent --pack-destination $packageDirectory

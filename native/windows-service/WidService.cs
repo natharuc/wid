@@ -10,6 +10,7 @@ internal sealed class WidService : ServiceBase
     private const string ConfigurationKey = @"Software\WID\Service";
     private readonly ManualResetEvent stopping = new ManualResetEvent(false);
     private readonly string node = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "node.exe");
+    private readonly string windowsRuntime = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "Wid.WindowsRuntime.exe");
     private readonly string cli = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app", "dist", "server", "cli.js");
     private Thread watchdog;
     private Timer updates;
@@ -35,7 +36,7 @@ internal sealed class WidService : ServiceBase
             ownerSid = key == null ? null : key.GetValue("OwnerSid") as string;
             publisher = key == null ? null : key.GetValue("UpdatePublisherSha256") as string;
         }
-        if (String.IsNullOrWhiteSpace(ownerSid) || !File.Exists(node) || !File.Exists(cli))
+        if (String.IsNullOrWhiteSpace(ownerSid) || !File.Exists(node) || !File.Exists(windowsRuntime) || !File.Exists(cli))
             throw new InvalidOperationException("WID service files or owner configuration are missing.");
         stopping.Reset();
         watchdog = new Thread(KeepWorkerRunning) { IsBackground = true, Name = "WID service worker" };

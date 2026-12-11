@@ -90,9 +90,30 @@ export async function runPromptProtectionHook(agent: PromptProtectionAgent, dire
         'WID could not check this prompt because the hook input was invalid or too large.',
     };
   }
+  return checkPrompt(agent, directory, input, settings.port, mode);
+}
+
+export async function checkMcpPrompt(agent: PromptProtectionAgent, directory: string, prompt: string) {
+  const settings = await new SettingsStore(directory).read();
+  return checkPrompt(
+    agent,
+    directory,
+    { hook_event_name: 'UserPromptSubmit', prompt },
+    settings.port,
+    settings[promptProtectionSetting[agent]],
+  );
+}
+
+async function checkPrompt(
+  agent: PromptProtectionAgent,
+  directory: string,
+  input: unknown,
+  port: number,
+  mode: ContentProtectionMode,
+) {
   const result = inspectAgentPrompt(agent, input, mode);
   if (!result.evidence) return result.output ?? {};
-  const persisted = await publishAlert(directory, settings.port, result.evidence).catch(
+  const persisted = await publishAlert(directory, port, result.evidence).catch(
     () => false,
   );
   if (persisted || 'decision' in result.output) return result.output;

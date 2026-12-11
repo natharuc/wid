@@ -5,6 +5,8 @@ import type { AgentId } from '../infrastructure/settings.js';
 import { makeMcp } from './mcp.js';
 import type { NetworkMcpGateway } from './network-mcp.js';
 import type { Source } from '../domain/work.js';
+import { promptProtectionAgent } from '../domain/content-alert.js';
+import { checkMcpPrompt } from './prompt-protection-hook.js';
 export async function runStdio(
   directory: string,
   agent: AgentId,
@@ -74,6 +76,7 @@ export async function runStdio(
     }
   }
   const workPath = `/api/agent/${agent}`;
+  const protectionAgent = promptProtectionAgent.safeParse(agent);
   const server = makeMcp(
     {
       create: (input: unknown, source: Source) => request(`${workPath}/tasks`, { input, source }),
@@ -92,6 +95,9 @@ export async function runStdio(
     },
     agent,
     await networkGateway(),
+    protectionAgent.success
+      ? (prompt) => checkMcpPrompt(protectionAgent.data, directory, prompt)
+      : undefined,
   );
   await server.connect(new StdioServerTransport());
 }

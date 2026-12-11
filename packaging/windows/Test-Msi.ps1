@@ -52,6 +52,8 @@ $service = @(Get-ChildItem -LiteralPath $extraction -Recurse -Filter 'Wid.Servic
 if ($service.Count -ne 1) { throw 'The service executable was not packaged exactly once.' }
 $application = Join-Path $service[0].DirectoryName 'app\dist\server\cli.js'
 $node = Join-Path $service[0].DirectoryName 'runtime\node.exe'
+$runtime = Join-Path $service[0].DirectoryName 'runtime\Wid.WindowsRuntime.exe'
+if (!(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'The native Windows runtime is missing.' }
 if ((& $node $application --version) -ne $version -or $LASTEXITCODE -ne 0) {
     throw 'The packaged Node runtime cannot load the expected WID application.'
 }

@@ -9,6 +9,7 @@ import { describeAlertMatch, describeRedactedMatch } from '../src/domain/content
 import { networkRiskStateSchema, type NetworkRiskState } from '../src/domain/network-risk.js';
 import {
   appendPromptProtectionHook,
+  configureMcpPromptHook,
   promptProtectionHookCommand,
 } from '../src/infrastructure/prompt-protection-config.js';
 import { inspectAgentPrompt } from '../src/interface/prompt-protection-hook.js';
@@ -153,6 +154,23 @@ test('Claude Code prompt hook preserves unrelated settings and selects PowerShel
   assert.match(result.hooks.UserPromptSubmit[0].hooks[0].command, /'security' 'claude-hook'/);
   assert.deepEqual(result.hooks.SessionStart, JSON.parse(original).hooks.SessionStart);
   assert.deepEqual(result.permissions, JSON.parse(original).permissions);
+});
+
+test('Windows service migration replaces WID prompt commands with shell-free MCP hooks', () => {
+  for (const agent of ['codex', 'claude'] as const) {
+    const original = '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"other"}]}]}}';
+    const command = promptProtectionHookCommand(agent, 'C:/node.exe', 'C:/wid/cli.js', 'C:/data');
+    const previous = appendPromptProtectionHook(agent, original, command);
+    const migrated = configureMcpPromptHook(agent, previous, true);
+    const groups = JSON.parse(migrated).hooks.UserPromptSubmit;
+    assert.deepEqual(groups[0].hooks, [{ type: 'command', command: 'other' }]);
+    assert.equal(groups[1].hooks[0].type, 'mcp_tool');
+    assert.equal(groups[1].hooks[0].tool, 'wid_check_local_prompt');
+    assert.equal(groups[1].hooks[0].input.prompt, '${prompt}');
+    assert.equal(groups[1].hooks[0].shell, undefined);
+    assert.equal(configureMcpPromptHook(agent, migrated), migrated);
+    assert.equal(configureMcpPromptHook(agent, original, true), original);
+  }
 });
 
 test('the local owner endpoint stores and exports only allowed alert metadata', async (t) => {

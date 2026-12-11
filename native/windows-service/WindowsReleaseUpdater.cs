@@ -62,7 +62,7 @@ internal sealed class WindowsReleaseUpdater
             using (Stream response = OpenResponse(address, MaximumPackageBytes))
             using (FileStream destination = File.Open(download, FileMode.CreateNew, FileAccess.Write))
                 CopyLimited(response, destination, MaximumPackageBytes);
-            if (stopping.WaitOne(0) || !IsAuthenticUpgrade(download, expected)) return;
+            if (stopping.WaitOne(0) || !WindowsPackageVerification.Matches(download, publisher, expected)) return;
             if (File.Exists(package)) File.Delete(package);
             File.Move(download, package);
             using (Process installer = Process.Start(new ProcessStartInfo {
@@ -76,36 +76,6 @@ internal sealed class WindowsReleaseUpdater
             }
         }
         finally { if (File.Exists(download)) File.Delete(download); }
-    }
-
-    private bool IsAuthenticUpgrade(string package, Version expected)
-    {
-        string script = "$ErrorActionPreference='Stop';" +
-            "$path='" + package.Replace("'", "''") + "';" +
-            "$sig=Get-AuthenticodeSignature -LiteralPath $path;" +
-            "if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate){exit 1};" +
-            "$sha=[Security.Cryptography.SHA256]::Create();" +
-            "$hash=[BitConverter]::ToString($sha.ComputeHash($sig.SignerCertificate.RawData)).Replace('-','');" +
-            "if($hash -ne '" + publisher + "'){exit 1};" +
-            "$msi=New-Object -ComObject WindowsInstaller.Installer;" +
-            "$db=$msi.OpenDatabase($path,0);" +
-            "$view=$db.OpenView('SELECT Value FROM Property WHERE Property=''ProductVersion''');" +
-            "$view.Execute();$record=$view.Fetch();if(!$record -or $record.StringData(1) -ne '" + expected + "'){exit 1};" +
-            "$view=$db.OpenView('SELECT Value FROM Property WHERE Property=''UpgradeCode''');" +
-            "$view.Execute();$record=$view.Fetch();if(!$record -or $record.StringData(1) -ne '{9C78B6DD-06D1-411A-9BEC-AA74BCA2937F}'){exit 1};exit 0";
-        var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
-        using (Process verifier = Process.Start(new ProcessStartInfo {
-            FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            Arguments = "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + encoded,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        }))
-        {
-            if (verifier == null) return false;
-            if (verifier.WaitForExit(30000)) return verifier.ExitCode == 0;
-            verifier.Kill();
-            return false;
-        }
     }
 
     private string ReadInstalledVersion()
