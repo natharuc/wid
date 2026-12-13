@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Download } from 'lucide-react';
+import type { AiUsageAlert } from '../src/domain/ai-usage-alert';
 import type { NetworkFinding } from '../src/domain/network-risk';
 import { LocalProtectionCheck } from './LocalProtectionCheck';
 import { ContentAlerts } from './ContentAlerts';
+import { NetworkAlertFeed } from './NetworkAlertFeed';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { networkFindingCopy } from './network-finding-copy';
 import { networkPageHref } from './network-routes';
@@ -28,7 +30,7 @@ const protectionDestinations = [
   {
     page: 'alerts',
     label: 'Alerts',
-    description: 'Review sensitive content matches and connection alerts.',
+    description: 'Review sensitive content matches, usage alerts and connection notices.',
   },
   {
     page: 'check',
@@ -71,12 +73,30 @@ export function DataProtectionView({
             <NetworkReportWindow value={days} onChange={onDaysChange} />
           </div>
           <ContentAlerts timezone={timezone} days={days} />
+          <UsageAlerts days={days} timezone={timezone} />
           <ProtectionFindings timezone={timezone} days={days} />
         </>
       )}
       {page === 'policy' && <ProtectionRules />}
       {page === 'check' && <LocalProtectionCheck />}
     </div>
+  );
+}
+
+function UsageAlerts({ days, timezone }: { days: ReportDays; timezone: string }) {
+  const report = useNetworkReport<{ usageAlerts: AiUsageAlert[] }>(`usage-alerts?days=${days}`);
+  return (
+    <>
+      {report.failed && (
+        <div className="alert alert-warning alert-soft">
+          <p role="status">Could not refresh usage alerts.</p>
+          <button type="button" className="btn btn-outline btn-sm" onClick={report.refresh}>
+            Retry
+          </button>
+        </div>
+      )}
+      {report.data && <NetworkAlertFeed evidence={report.data} days={days} timezone={timezone} />}
+    </>
   );
 }
 

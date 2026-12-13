@@ -6,7 +6,7 @@ import {
   telemetryAgents,
   telemetrySources,
   type TelemetryAgent,
-} from '../domain/ai-call-telemetry.js';
+} from '../domain/ai-telemetry-sources.js';
 import { telemetryKey, telemetryKeyHeader } from '../infrastructure/ai-call-telemetry-access.js';
 
 export interface AiCallTelemetryHttpOptions {

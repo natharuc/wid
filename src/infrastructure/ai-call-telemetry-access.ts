@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import type { TelemetryAgent } from '../domain/ai-call-telemetry.js';
+import type { TelemetryAgent } from '../domain/ai-telemetry-sources.js';
 
 export const telemetryPath = '/api/local-ai-telemetry';
 export const telemetryKeyHeader = 'x-wid-telemetry';

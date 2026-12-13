@@ -137,6 +137,56 @@ test('native totals count Codex attempts and reported Gemini operations once acr
   assert.doesNotMatch(JSON.stringify(state()), /synthetic-private|proof-never-stored/);
 });
 
+test('usage alerts use positive observations and bounded request deltas without counting exporter retries', async () => {
+  const { telemetry, state } = fixture();
+  const captureStart = Date.parse(at('02:00:00'));
+  const collect = (...metrics: unknown[]) =>
+    telemetry.ingest('codex', counters(metrics), zone, captureStart);
+  await collect(codex('codex.api_request', '0'));
+  assert.deepEqual(await telemetry.usageAlerts(7, zone), []);
+  await collect(codex('codex.api_request', '999', at('02:59:00'), at('03:01:00')));
+  const contained = codex('codex.api_request', '99', at('03:01:00'), at('03:03:00'));
+  await collect(contained);
+  await collect(contained);
+  assert.deepEqual(
+    (await telemetry.usageAlerts(7, zone)).map(({ kind }) => kind),
+    ['first-use'],
+  );
+  await collect(codex('codex.websocket.request', '2', at('03:03:00'), at('03:05:00')));
+  assert.deepEqual(await telemetry.usageAlerts(1, zone), [
+    {
+      agent: 'codex',
+      kind: 'hourly-threshold',
+      requests: '101',
+      threshold: 100,
+      observedAt: at('03:05:00').replace('Z', '.000Z'),
+      windowStart: at('03:00:00').replace('Z', '.000Z'),
+      windowEnd: at('04:00:00').replace('Z', '.000Z'),
+    },
+    { agent: 'codex', kind: 'first-use', observedAt: at('03:01:00').replace('Z', '.000Z') },
+  ]);
+  assert.equal((await telemetry.usage(1, zone))[0]?.requests, '1100');
+  assert.doesNotMatch(JSON.stringify(callTelemetryState.parse(state())), /synthetic-private/);
+});
+
+test('legacy usage suppresses synthetic first-use alerts and cumulative buckets include only the new delta', async () => {
+  const { telemetry } = fixture({
+    version: 1,
+    cursors: {},
+    totals: { '2026-12-08:gemini': { requests: '12', updatedAt: at('02:59:00') } },
+  });
+  const captureStart = Date.parse(at('03:00:00'));
+  const collect = (count: string, end: string) =>
+    telemetry.ingest('gemini', counters([gemini(count, end)], 'gemini-cli'), zone, captureStart);
+  await collect('60', '03:05:00');
+  await collect('99', '03:06:00');
+  assert.deepEqual(await telemetry.usageAlerts(7, zone), []);
+  await collect('100', '03:07:00');
+  const [alert] = await telemetry.usageAlerts(1, zone);
+  assert.equal(alert?.kind, 'hourly-threshold');
+  if (alert?.kind === 'hourly-threshold') assert.equal(alert.requests, '100');
+});
+
 test('Codex token histograms use sums and add to existing daily request records', async () => {
   const existing = callTelemetryState.parse({
     version: 1,

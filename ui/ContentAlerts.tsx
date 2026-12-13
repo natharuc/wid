@@ -8,8 +8,6 @@ import {
   describeRedactedMatch,
   promptProtectionAgentLabels,
 } from '../src/domain/content-alert';
-import { NetworkLink } from './NetworkLink';
-import { networkPageHref } from './network-routes';
 import type { ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { useNetworkReport } from './useNetworkReport';
@@ -29,12 +27,10 @@ export function ContentAlerts({
   days,
   timezone,
   agent,
-  compact = false,
 }: {
   days: ReportDays;
   timezone: string;
   agent?: PromptProtectionAgent;
-  compact?: boolean;
 }) {
   const agentFilter = agent ? `&agent=${agent}` : '';
   const report = useNetworkReport<ContentAlertReport>(`content-alerts?days=${days}${agentFilter}`);
@@ -45,17 +41,11 @@ export function ContentAlerts({
       return severity === 'Critical' || severity === 'High';
     }),
   ).length;
-  const displayed = compact ? alerts.slice(0, 2) : alerts;
   return (
     <section className="card border border-base-300 bg-base-100" aria-label="Content alerts">
       <div className="card-body gap-3 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="card-title">Sensitive content</h3>
-          {compact && (
-            <NetworkLink href={networkPageHref('alerts', days)} className="btn btn-outline btn-sm">
-              View alerts
-            </NetworkLink>
-          )}
         </div>
         {report.loading && (
           <p role="status" className="text-sm">
@@ -91,9 +81,9 @@ export function ContentAlerts({
             )}
           </>
         )}
-        {displayed.length > 0 && (
+        {alerts.length > 0 && (
           <ul className="divide-y divide-base-300">
-            {displayed.map((alert) => (
+            {alerts.map((alert) => (
               <li key={alert.id} className="space-y-2 py-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                   <span className="font-medium">{promptProtectionAgentLabels[alert.agent]}</span>
@@ -129,6 +119,7 @@ export function ContentAlerts({
                               <span className="sr-only">Redacted message preview </span>
                               {describeRedactedMatch(details)}
                             </blockquote>
+                            <p>{details.trigger}</p>
                             <p className="text-base-content/70">{details.review}</p>
                           </li>,
                         ]
@@ -144,7 +135,7 @@ export function ContentAlerts({
   );
 }
 
-function PromptCoverage({
+export function PromptCoverage({
   modes,
   agent,
 }: {

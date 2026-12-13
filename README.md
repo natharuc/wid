@@ -91,7 +91,7 @@ npm install -g github:natharuc/wid
 
 ## Network snapshots and local text checks
 
-On Windows, WID starts local collection for recognized agents when the service starts for the first time. **Network** shows agent calls and alerts and links to dedicated usage, traffic and protection pages. Select an agent to open a link such as `/network/codex`. **Traffic** shows measured per-adapter upload and download totals and peaks. **Network settings** contains pause, resume and disable controls. The CLI also supports an explicit application scope:
+On Windows, WID starts local collection for recognized agents when the service starts for the first time. **Network** shows request counts per agent with their sources, coverage and alerts with their reasons. Dedicated pages provide usage records, machine traffic and protection details. Select an agent to open a link such as `/network/codex`. **Traffic** shows measured per-adapter upload and download totals and peaks. **Network settings** contains pause, resume and disable controls. The CLI also supports an explicit application scope:
 
 ```sh
 wid network status
@@ -107,7 +107,7 @@ Use `--application` once per process name. Disable to approve a different scope.
 
 WID configures local request metrics for Codex and Gemini CLI when there is no existing conflicting telemetry configuration. Running agents start reporting in a new process. Copilot network observations are available separately from its request counts. **AI Usage** also displays imported aggregates. **Data Protection** presents metadata findings and checks text or a UTF-8 file you submit. On any supported platform, `wid security check` accepts UTF-8 text through stdin (maximum 64 KiB). Submitted text and matches are transient. See [scope, storage, and coverage](docs/network-snapshots.md).
 
-On Windows, `wid security codex alert` and `wid security claude alert` register local prompt hooks. Review the Codex hook in Settings → Hooks or `/hooks` before it can run. Claude checks apply to local Claude Code, including desktop Code sessions. Claude Chat in the browser or desktop app is outside that hook's coverage. For either supported agent, replace `alert` with `block-critical` or `off` to change behavior. **Network → Alerts** shows redacted prompt findings and connection notices. The overview and agent pages show prompt check coverage.
+On Windows, `wid security codex alert` and `wid security claude alert` register local prompt hooks. Review the Codex hook in Settings → Hooks or `/hooks` before it can run. Claude checks apply to local Claude Code, including desktop Code sessions. Claude Chat in the browser or desktop app is outside that hook's coverage. For either supported agent, replace `alert` with `block-critical` or `off` to change behavior. **Network → Alerts** shows redacted prompt findings, usage alerts and connection notices. The overview and agent pages show prompt check coverage.
 
 ## Work summaries and evidence
 

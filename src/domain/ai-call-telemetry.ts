@@ -1,23 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
-export const telemetryAgents = ['codex', 'gemini'] as const;
-export type TelemetryAgent = (typeof telemetryAgents)[number];
-
-export const telemetrySources = {
-  codex: {
-    application: 'codex',
-    service: 'Codex',
-    source: 'Codex local telemetry',
-    definition: 'HTTP API attempts, WebSocket requests and per-turn token usage reported by Codex',
-  },
-  gemini: {
-    application: 'gemini-cli',
-    service: 'Gemini CLI',
-    source: 'Gemini CLI local telemetry',
-    definition: 'Generation requests and token usage reported by Gemini CLI',
-  },
-} as const;
+import type { TelemetryAgent } from './ai-telemetry-sources.js';
 
 const unsignedInteger = z
   .union([z.string().regex(/^\d{1,20}$/), z.number().int().nonnegative()])

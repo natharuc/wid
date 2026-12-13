@@ -4,6 +4,8 @@ import { NetworkControlError, type NetworkSnapshots } from '../application/netwo
 import { AiReportConflict, reportWindow, type AiReports } from '../application/ai-reports.js';
 import { AI_APP_CATALOG_VERSION, classifyApplication } from '../domain/ai-app-catalog.js';
 import { buildAiCallDashboards } from '../domain/ai-call-dashboard.js';
+import { telemetrySources } from '../domain/ai-telemetry-sources.js';
+import type { AiUsageAlert } from '../domain/ai-usage-alert.js';
 import type { StoredUsageRecord } from '../domain/ai-usage.js';
 import {
   networkApplicationNameSchema,
@@ -40,6 +42,7 @@ export interface NetworkHttpOptions {
   timezone: () => Promise<string>;
   ai?: AiReports;
   automaticUsage?: (days: number, timezone: string) => Promise<StoredUsageRecord[]>;
+  usageAlerts?: (days: number, timezone: string) => Promise<AiUsageAlert[]>;
   configuredTelemetryApplications?: () => Promise<readonly string[]>;
   risk?: NetworkRisk;
   agentAccess?: NetworkMcpAccess;
@@ -251,21 +254,33 @@ export function networkRouter(options: NetworkHttpOptions) {
 
   async function callAgentDashboards(days: number) {
     const zone = await timezone();
-    const [evidence, status, suggested, rules, configuredApplications, contentAlerts] =
-      await Promise.all([
-        overviewEvidence(days, zone, 90),
-        network.status(),
-        options.suggestedApplications?.() ?? [],
-        ai?.classificationRules(),
-        options.configuredTelemetryApplications?.() ?? [],
-        risk?.contentAlerts() ?? [],
-      ]);
+    const [
+      evidence,
+      status,
+      suggested,
+      rules,
+      configuredApplications,
+      contentAlerts,
+      usageAlerts,
+      promptModes,
+    ] = await Promise.all([
+      overviewEvidence(days, zone, 90),
+      network.status(),
+      options.suggestedApplications?.() ?? [],
+      ai?.classificationRules(),
+      options.configuredTelemetryApplications?.() ?? [],
+      risk?.contentAlerts() ?? [],
+      options.usageAlerts?.(days, zone) ?? [],
+      options.promptProtectionModes?.(),
+    ]);
     const { firstDay, lastDay } = reportWindow(days, zone);
-    const contentAlertCounts = new Map<string, number>();
-    for (const { agent, observedAt } of contentAlerts) {
+    const recentContentAlerts = contentAlerts.filter(({ observedAt }) => {
       const day = localDay(observedAt, zone);
-      if (day >= firstDay && day <= lastDay)
-        contentAlertCounts.set(agent, (contentAlertCounts.get(agent) ?? 0) + 1);
+      return day >= firstDay && day <= lastDay;
+    });
+    const contentAlertCounts = new Map<string, number>();
+    for (const { agent } of recentContentAlerts) {
+      contentAlertCounts.set(agent, (contentAlertCounts.get(agent) ?? 0) + 1);
     }
     const dashboards = buildAiCallDashboards({
       ...evidence,
@@ -277,24 +292,51 @@ export function networkRouter(options: NetworkHttpOptions) {
         previousUsage: evidence.automaticHistory,
       },
     });
-    return dashboards.map((dashboard) => ({
-      ...dashboard,
-      agent: {
-        ...dashboard.agent,
-        contentAlertCount: contentAlertCounts.get(dashboard.agent.id) ?? 0,
-      },
-    }));
+    return {
+      dashboards: dashboards.map((dashboard) => ({
+        ...dashboard,
+        agent: {
+          ...dashboard.agent,
+          contentAlertCount: contentAlertCounts.get(dashboard.agent.id) ?? 0,
+        },
+      })),
+      contentAlerts: recentContentAlerts,
+      findings: evidence.findings,
+      usageAlerts,
+      promptModes,
+      metrics: summarizeNetworkOverview(evidence.snapshots, [], evidence.findings, days),
+    };
   }
 
+  router.get('/monitoring', async (req, res) => {
+    const { dashboards, findings, metrics, contentAlerts, usageAlerts, promptModes } =
+      await callAgentDashboards(reportDays.parse(req.query.days));
+    res.json({
+      agents: dashboards.map(({ agent }) => agent),
+      connectionNotices: findings.filter(({ status }) => status === 'open'),
+      contentAlerts,
+      usageAlerts,
+      promptModes,
+      metrics,
+    });
+  });
+  router.get('/usage-alerts', async (req, res) => {
+    const days = reportDays.parse(req.query.days);
+    res.json({ usageAlerts: (await options.usageAlerts?.(days, await timezone())) ?? [] });
+  });
   router.get('/call-agents', async (req, res) => {
-    const dashboards = await callAgentDashboards(reportDays.parse(req.query.days));
+    const { dashboards } = await callAgentDashboards(reportDays.parse(req.query.days));
     res.json({ agents: dashboards.map(({ agent }) => agent) });
   });
   router.get('/call-agents/:id', async (req, res) => {
     const id = z.string().min(1).max(256).parse(req.params.id);
-    const dashboards = await callAgentDashboards(reportDays.parse(req.query.days));
+    const { dashboards, usageAlerts } = await callAgentDashboards(reportDays.parse(req.query.days));
     const dashboard = dashboards.find(({ agent }) => agent.id === id);
-    return dashboard ? res.json(dashboard) : res.status(404).json({ error: 'AI agent not found.' });
+    if (!dashboard) return res.status(404).json({ error: 'AI agent not found.' });
+    res.json({
+      ...dashboard,
+      usageAlerts: usageAlerts.filter(({ agent }) => telemetrySources[agent].application === id),
+    });
   });
   if (ai) {
     router.get('/catalog', async (_req, res) => res.json(await ai.catalog()));

@@ -1,5 +1,5 @@
 import { bundledAiRules, classifyApplication } from './ai-app-catalog.js';
-import { telemetryAgents, telemetrySources } from './ai-call-telemetry.js';
+import { telemetryAgents, telemetrySources } from './ai-telemetry-sources.js';
 import type { AiCatalogRule, StoredUsageRecord } from './ai-usage.js';
 import type { NetworkFinding } from './network-risk.js';
 import type { NetworkSnapshot } from './network-snapshot.js';
@@ -21,6 +21,7 @@ interface CallCollectionStatus {
 export interface CallAgentSummary extends CallAgentIdentity {
   requests: string | null;
   reportingSources: number;
+  measurement?: { source: string; definition: string; days: number };
   requestBasis: 'automatic' | 'reported' | 'ambiguous' | 'none';
   openRisks: number;
   contentAlertCount?: number;
@@ -95,7 +96,10 @@ interface CallAgentEvidence {
 function summarizeRequests({
   automaticUsage,
   reportedUsage,
-}: CallAgentEvidence): Pick<CallAgentSummary, 'requests' | 'reportingSources' | 'requestBasis'> {
+}: CallAgentEvidence): Pick<
+  CallAgentSummary,
+  'requests' | 'reportingSources' | 'requestBasis' | 'measurement'
+> {
   const hasAutomaticRequests = automaticUsage.some(({ requests }) => requests !== null);
   const records = hasAutomaticRequests ? automaticUsage : reportedUsage;
   const sources = new Set<string>();
@@ -118,6 +122,11 @@ function summarizeRequests({
     requests: [...dailyTotals.values()].reduce((total, count) => total + count, 0n).toString(),
     reportingSources: sources.size,
     requestBasis: hasAutomaticRequests ? 'automatic' : 'reported',
+    measurement: {
+      source: [...sources][0]!,
+      definition: [...definitions][0]!,
+      days: dailyTotals.size,
+    },
   };
 }
 

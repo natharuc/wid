@@ -7,7 +7,7 @@ import {
   telemetryAgents,
   telemetrySources,
   type TelemetryAgent,
-} from '../domain/ai-call-telemetry.js';
+} from '../domain/ai-telemetry-sources.js';
 import { telemetryKey, telemetryKeyHeader, telemetryPath } from './ai-call-telemetry-access.js';
 import { agentPaths } from './agent-catalog.js';
 import { atomicWrite } from './settings.js';

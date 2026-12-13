@@ -239,6 +239,7 @@ export async function runServer(directory: string) {
         automaticUsage: windows
           ? (days, timezone) => callTelemetry.usage(days, timezone)
           : undefined,
+        usageAlerts: windows ? (days, timezone) => callTelemetry.usageAlerts(days, timezone) : undefined,
         configuredTelemetryApplications: windows
           ? async () => {
               const key = await networkFiles.getAccessKey();

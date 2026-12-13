@@ -102,6 +102,7 @@ test('agent dashboards retain approved identities and do not attribute provider 
     requests: '0',
     reportingSources: 1,
     requestBasis: 'automatic',
+    measurement: { source: 'Local Codex', definition: 'Reported requests', days: 1 },
     openRisks: 1,
     socketObservations: 2,
     callCollection: 'unconfigured',
@@ -221,6 +222,10 @@ test('dashboard routes require owner authorization, keep periods aligned and exp
       authorizes: async (header) => header === 'Bearer synthetic-test-key',
       timezone: async () => timezone,
       suggestedApplications: async () => ['gemini-cli'],
+      usageAlerts: async (_days, zone) => {
+        assert.equal(zone, timezone);
+        return [{ agent: 'gemini', kind: 'first-use', observedAt: `${yesterday}T15:00:00.000Z` }];
+      },
       automaticUsage: async (_days, zone) => {
         assert.equal(zone, timezone);
         return [
@@ -246,7 +251,7 @@ test('dashboard routes require owner authorization, keep periods aligned and exp
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const headers = { Authorization: 'Bearer synthetic-test-key' };
 
-  for (const path of ['/call-agents', '/call-agents/codex']) {
+  for (const path of ['/call-agents', '/call-agents/codex', '/monitoring', '/usage-alerts']) {
     const response = await fetch(`${base}${path}`);
     assert.equal(response.status, 401);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -275,6 +280,16 @@ test('dashboard routes require owner authorization, keep periods aligned and exp
   assert.equal(detail.agent.socketObservations, 1);
   assert.equal(detail.usage[0].source, 'Local Gemini CLI');
   assert.deepEqual(detail.findings, []);
+  assert.equal(detail.usageAlerts[0].agent, 'gemini');
+  const codex = await (await fetch(`${base}/call-agents/codex`, { headers })).json();
+  assert.deepEqual(codex.usageAlerts, []);
+  const monitoring = await (await fetch(`${base}/monitoring?days=7`, { headers })).json();
+  assert.equal(monitoring.agents[1].measurement.source, 'Local Gemini CLI');
+  assert.equal(monitoring.agents[1].measurement.days, 1);
+  assert.equal(monitoring.usageAlerts[0].kind, 'first-use');
+  assert.equal(monitoring.metrics.days, 7);
+  assert.deepEqual(monitoring.contentAlerts, []);
+  assert.deepEqual(monitoring.connectionNotices, []);
   const overview = await (await fetch(`${base}/overview?days=1`, { headers })).json();
   assert.equal(overview.reportedAiRequests, null);
   assert.equal(overview.automaticAiRequests, '17');

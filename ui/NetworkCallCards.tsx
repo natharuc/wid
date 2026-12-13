@@ -1,55 +1,43 @@
 import { ArrowUpRight, TriangleAlert } from 'lucide-react';
+import { telemetryAgents, telemetrySources } from '../src/domain/ai-telemetry-sources';
 import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
 import { networkAgentHref } from './network-routes';
 import { NetworkLink } from './NetworkLink';
 import type { ReportDays } from './NetworkReportTable';
-import { useNetworkReport } from './useNetworkReport';
-
 const numberFormat = new Intl.NumberFormat('en');
 
 const callCollectionLabels = {
-  unsupported: 'Call counter unavailable',
-  awaiting: 'Waiting for call telemetry',
-  unconfigured: 'Call telemetry unavailable in agent settings',
-  paused: 'Call collection paused',
-  'outside-window': 'No call data for this period',
+  unsupported: 'No automatic request counter',
+  awaiting: 'Waiting for the first telemetry report',
+  unconfigured: 'Telemetry settings missing',
+  paused: 'Automatic collection paused',
+  'outside-window': 'No measurements in this period',
 } satisfies Record<CallAgentSummary['callCollection'], string>;
 
 export function formatCallCount(count: string | number) {
   return numberFormat.format(typeof count === 'string' ? BigInt(count) : count);
 }
 
-export function NetworkCallCards({ days, revision }: { days: ReportDays; revision: string }) {
-  const report = useNetworkReport<{ agents: CallAgentSummary[] }>(
-    `call-agents?days=${days}`,
-    revision,
+export function NetworkCallCards({
+  days,
+  agents,
+}: {
+  days: ReportDays;
+  agents: CallAgentSummary[];
+}) {
+  const ordered = [...agents].sort(
+    (a, b) => Number(a.requests === null) - Number(b.requests === null),
   );
   return (
     <>
-      {report.loading && (
-        <p role="status" className="text-sm">
-          Loading calls…
-        </p>
-      )}
-      {report.failed && (
-        <div className="alert alert-warning alert-soft">
-          <p role="status">Could not refresh AI calls.</p>
-          <button type="button" className="btn btn-outline btn-sm" onClick={report.refresh}>
-            Retry AI calls
-          </button>
-        </div>
-      )}
-      {report.data?.agents.length === 0 && (
+      {agents.length === 0 && (
         <p className="rounded-box border border-base-300 bg-base-100 p-4 text-sm text-base-content/70">
           No AI agents detected.
         </p>
       )}
-      {report.data && report.data.agents.length > 0 && (
-        <ul
-          className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-          aria-label="AI agents"
-        >
-          {report.data.agents.map((agent) => (
+      {ordered.length > 0 && (
+        <ul className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2" aria-label="AI agents">
+          {ordered.map((agent) => (
             <li key={agent.id}>
               <NetworkLink
                 href={networkAgentHref(agent.id, days)}
@@ -81,12 +69,7 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
                   </div>
                   <div className="space-y-1">
                     <CallTotal agent={agent} />
-                    {agent.socketObservations > 0 && (
-                      <p className="text-xs text-base-content/70 tabular-nums">
-                        {formatCallCount(agent.socketObservations)} socket{' '}
-                        {agent.socketObservations === 1 ? 'observation' : 'observations'}
-                      </p>
-                    )}
+                    <CallMeasurement agent={agent} days={days} />
                   </div>
                 </div>
               </NetworkLink>
@@ -99,7 +82,7 @@ export function NetworkCallCards({ days, revision }: { days: ReportDays; revisio
 }
 
 export function CallTotal({
-  agent: { requests, requestBasis, callCollection },
+  agent: { id, requests, requestBasis, callCollection },
 }: {
   agent: CallAgentSummary;
 }) {
@@ -107,17 +90,47 @@ export function CallTotal({
     return (
       <p className="text-sm text-base-content/70">
         {requestBasis === 'ambiguous'
-          ? 'Call reports may overlap'
+          ? 'Overlapping or incompatible reports'
           : callCollectionLabels[callCollection]}
       </p>
     );
   }
+  const native = telemetryAgents
+    .map((agent) => telemetrySources[agent])
+    .find(({ application }) => application === id);
+  const labels =
+    requestBasis === 'automatic' && native
+      ? native.requestLabel
+      : { singular: 'reported request', plural: 'reported requests' };
   return (
     <p className="flex flex-wrap items-baseline gap-x-2">
       <strong className="font-mono text-2xl font-semibold tabular-nums wrap-anywhere">
         {formatCallCount(requests)}
       </strong>
-      <span className="text-sm text-base-content/70">{requests === '1' ? 'call' : 'calls'}</span>
+      <span className="text-sm text-base-content/70">
+        {requests === '1' ? labels.singular : labels.plural}
+      </span>
     </p>
+  );
+}
+
+export function CallMeasurement({ agent, days }: { agent: CallAgentSummary; days: ReportDays }) {
+  const { measurement, requestBasis, callCollection, requests } = agent;
+  if (!measurement) {
+    return callCollection === 'unsupported' && requestBasis === 'none' ? (
+      <p className="text-xs text-base-content/70">No imported usage report for this period.</p>
+    ) : null;
+  }
+  return (
+    <div className="space-y-1 text-xs text-base-content/70">
+      <p className="wrap-anywhere">{measurement.source}</p>
+      <p>
+        {measurement.days} of {days} {days === 1 ? 'day' : 'days'} with reports
+        {requestBasis === 'automatic' &&
+          (callCollection === 'paused' || callCollection === 'unconfigured') &&
+          ` · ${callCollectionLabels[callCollection]}`}
+      </p>
+      {requests === '0' && <p>Zero requests in the available reports.</p>}
+    </div>
   );
 }

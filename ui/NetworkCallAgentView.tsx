@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { ArrowLeft, TriangleAlert } from 'lucide-react';
 import type { CallAgentDashboard, CallAgentSummary } from '../src/domain/ai-call-dashboard';
+import type { AiUsageAlert } from '../src/domain/ai-usage-alert';
 import type { StoredUsageRecord } from '../src/domain/ai-usage';
 import { promptProtectionAgent } from '../src/domain/content-alert';
 import { AgentNetworkFindings } from './AgentNetworkFindings';
 import { ContentAlerts } from './ContentAlerts';
-import { CallTotal, formatCallCount } from './NetworkCallCards';
+import { CallMeasurement, CallTotal, formatCallCount } from './NetworkCallCards';
+import { NetworkAlertFeed } from './NetworkAlertFeed';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { networkPageHref } from './network-routes';
@@ -23,7 +25,7 @@ export function NetworkCallAgentView({
   onDaysChange: (days: ReportDays) => void;
   timezone: string;
 }) {
-  const report = useNetworkReport<CallAgentDashboard>(
+  const report = useNetworkReport<CallAgentDashboard & { usageAlerts: AiUsageAlert[] }>(
     `call-agents/${encodeURIComponent(agentId)}?days=${days}`,
   );
   const heading = useRef<HTMLHeadingElement>(null);
@@ -49,7 +51,12 @@ export function NetworkCallAgentView({
               >
                 {report.data?.agent.label ?? 'AI call details'}
               </h2>
-              {report.data && <CallTotal agent={report.data.agent} />}
+              {report.data && (
+                <>
+                  <CallTotal agent={report.data.agent} />
+                  <CallMeasurement agent={report.data.agent} days={days} />
+                </>
+              )}
               {report.data?.agent.requests === null &&
                 report.data.agent.requestBasis !== 'ambiguous' &&
                 report.data.agent.callCollection === 'awaiting' && (
@@ -79,6 +86,9 @@ export function NetworkCallAgentView({
       </div>
       {report.data && (
         <>
+          {report.data.usageAlerts.length > 0 && (
+            <NetworkAlertFeed evidence={report.data} days={days} timezone={timezone} />
+          )}
           {promptAgent.success && (
             <ContentAlerts days={days} timezone={timezone} agent={promptAgent.data} />
           )}
@@ -137,7 +147,7 @@ function AgentUsageRecords({ usage }: { usage: readonly StoredUsageRecord[] }) {
       columns={[
         { label: 'Day', cell: (row) => row.day },
         {
-          label: 'Calls',
+          label: 'Requests',
           cell: (row) => (row.requests === null ? 'Not recorded' : formatCallCount(row.requests)),
         },
         { label: 'Model', cell: (row) => row.model ?? 'Not recorded' },

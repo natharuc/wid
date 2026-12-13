@@ -1,6 +1,15 @@
 import { ArrowUpRight } from 'lucide-react';
 import { NetworkCallCards } from './NetworkCallCards';
-import { ContentAlerts } from './ContentAlerts';
+import { NetworkAlertFeed } from './NetworkAlertFeed';
+import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
+import type {
+  ContentAlert,
+  ContentProtectionMode,
+  PromptProtectionAgent,
+} from '../src/domain/content-alert';
+import { PromptCoverage } from './ContentAlerts';
+import type { NetworkFinding } from '../src/domain/network-risk';
+import type { AiUsageAlert } from '../src/domain/ai-usage-alert';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkPageHref } from './network-routes';
@@ -18,6 +27,15 @@ interface NetworkOverviewMetrics {
   attributionSkipped: number;
   latestObservationAt: string | null;
   coverage: 'partial' | 'unknown';
+}
+
+interface NetworkMonitoringReport {
+  agents: CallAgentSummary[];
+  connectionNotices: NetworkFinding[];
+  contentAlerts: ContentAlert[];
+  usageAlerts: AiUsageAlert[];
+  promptModes?: Record<PromptProtectionAgent, ContentProtectionMode>;
+  metrics: NetworkOverviewMetrics;
 }
 
 const countFormat = new Intl.NumberFormat('en');
@@ -38,43 +56,68 @@ export function NetworkOverview({
   timezone: string;
   revision: string;
 }) {
-  const report = useNetworkReport<NetworkOverviewMetrics>(`overview?days=${days}`, revision);
+  const report = useNetworkReport<NetworkMonitoringReport>(`monitoring?days=${days}`, revision);
+  const data = report.data;
+  const measuredAgents = data?.agents.filter(({ requests }) => requests !== null).length ?? 0;
   return (
     <div className="space-y-6">
-      <section className="space-y-3" aria-labelledby="network-ai-calls-heading">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="network-ai-calls-heading" className="text-lg font-semibold">
-            Activity overview
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="network-ai-usage-heading" className="text-xl font-semibold">
+            AI usage by agent
           </h2>
-          <NetworkReportWindow value={days} onChange={onDaysChange} />
+          {data && data.agents.length > 0 && (
+            <p className="text-sm text-base-content/70">
+              {measuredAgents} of {data.agents.length} agents with request counts
+            </p>
+          )}
         </div>
-        <ContentAlerts days={days} timezone={timezone} compact />
-      </section>
-      <section aria-label="AI calls" className="space-y-3">
-        <h2 className="text-lg font-semibold">AI calls</h2>
-        <NetworkCallCards days={days} revision={revision} />
-      </section>
-      <section className="space-y-4" aria-labelledby="network-overview-heading">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="network-overview-heading" className="text-lg font-semibold">
-            Network overview
-          </h2>
-          <NetworkLink className="btn btn-outline btn-sm" href={networkPageHref('traffic', days)}>
-            View machine traffic
-            <ArrowUpRight size={16} aria-hidden="true" />
-          </NetworkLink>
+        <NetworkReportWindow value={days} onChange={onDaysChange} />
+      </div>
+      {report.loading && (
+        <p role="status" className="text-sm">
+          Loading AI usage and alerts…
+        </p>
+      )}
+      {report.failed && (
+        <div className="alert alert-warning alert-soft">
+          <p role="status">Could not refresh AI usage and alerts.</p>
+          <button className="btn btn-outline btn-sm" type="button" onClick={report.refresh}>
+            Retry
+          </button>
         </div>
-        {report.loading && <p role="status">Loading network overview…</p>}
-        {report.failed && (
-          <div className="alert alert-warning alert-soft">
-            <p role="status">Could not refresh the network overview.</p>
-            <button className="btn btn-outline btn-sm" type="button" onClick={report.refresh}>
-              Retry overview
-            </button>
+      )}
+      {data && (
+        <>
+          <div className="grid items-start gap-5 xl:grid-cols-12">
+            <section aria-labelledby="network-ai-usage-heading" className="min-w-0 xl:col-span-7">
+              <NetworkCallCards days={days} agents={data.agents} />
+            </section>
+            <div className="min-w-0 xl:col-span-5">
+              <NetworkAlertFeed evidence={data} days={days} timezone={timezone} overview />
+              {data.promptModes && (
+                <details className="mt-3 rounded-box border border-base-300 bg-base-100 p-3 text-sm">
+                  <summary className="cursor-pointer font-medium">Prompt check coverage</summary>
+                  <div className="mt-3">
+                    <PromptCoverage modes={data.promptModes} />
+                  </div>
+                </details>
+              )}
+            </div>
           </div>
-        )}
-        {report.data && <OverviewIndicators metrics={report.data} timezone={timezone} />}
-      </section>
+          <section className="space-y-3" aria-labelledby="network-overview-heading">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 id="network-overview-heading" className="text-base font-semibold">
+                Connection coverage
+              </h3>
+              <NetworkLink className="btn btn-ghost btn-sm" href={networkPageHref('traffic', days)}>
+                View machine traffic <ArrowUpRight size={16} aria-hidden="true" />
+              </NetworkLink>
+            </div>
+            <OverviewIndicators metrics={data.metrics} timezone={timezone} />
+          </section>
+        </>
+      )}
     </div>
   );
 }

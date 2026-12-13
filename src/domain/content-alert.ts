@@ -58,72 +58,85 @@ export const contentCategoryDetails = {
   private_key: {
     severity: 'Critical',
     label: 'Private key',
+    trigger: 'The prompt contained a recognized private-key marker.',
     review: 'Remove the key material. Rotate the key if it was previously shared.',
   },
   credential: {
     severity: 'Critical',
     label: 'Credential',
+    trigger: 'The prompt contained a value matching a known credential pattern.',
     review: 'Replace the credential with a placeholder. Rotate it if it was previously shared.',
   },
   payment_card: {
     severity: 'High',
     label: 'Possible payment card number',
+    trigger: 'A number in the prompt matched a payment card pattern and passed its checksum.',
     review: 'Remove or mask the number before sharing.',
   },
   cpf: {
     severity: 'High',
     label: 'Brazilian personal tax ID (CPF)',
+    trigger: 'A number in the prompt matched a CPF pattern and passed its checksum.',
     review: 'Remove or mask the ID before sharing.',
   },
   possible_cpf: {
     severity: 'Medium',
     label: 'Possible CPF',
+    trigger: 'The prompt labeled a number as CPF and its check digits failed validation.',
     review:
       'The value was labeled CPF, but its check digits did not validate. Remove it if it is personal data.',
   },
   cnpj: {
     severity: 'Medium',
     label: 'Brazilian business tax ID (CNPJ)',
+    trigger: 'A number in the prompt matched a CNPJ pattern and passed its checksum.',
     review: 'Check whether the business ID is appropriate to share in this context.',
   },
   email: {
     severity: 'Medium',
     label: 'Email address',
+    trigger: 'The prompt contained text in email address format.',
     review: 'Replace personal or internal addresses with examples where possible.',
   },
   phone: {
     severity: 'Medium',
     label: 'Phone number',
+    trigger: 'The prompt contained a number in a recognized phone format.',
     review: 'Remove personal or internal numbers before sharing.',
   },
   identity_document: {
     severity: 'High',
     label: 'Possible identity document number',
+    trigger: 'The prompt labeled a value as an identity document.',
     review: 'Remove the identity number before sharing.',
   },
   bank_details: {
     severity: 'High',
     label: 'Possible bank account details',
+    trigger: 'The prompt labeled a number as bank account information.',
     review: 'Remove or mask the bank details before sharing.',
   },
   health_data: {
     severity: 'High',
     label: 'Possible health information',
+    trigger: 'The prompt included a recognized medical or patient-record label.',
     review: 'Remove information that identifies the patient or their health condition.',
   },
   confidential_document: {
     severity: 'High',
     label: 'Confidentiality marking',
+    trigger: 'The prompt included an explicit confidentiality or internal-use marking.',
     review: 'Check the document classification and the intended recipient before sharing.',
   },
   source_code: {
     severity: 'Medium',
     label: 'Source code marker',
+    trigger: 'The prompt contained a fenced block with a recognized programming language.',
     review: 'Check whether the marked code can be shared with this provider.',
   },
 } as const satisfies Record<
   LocalProtectionFinding['category'],
-  { severity: 'Critical' | 'High' | 'Medium'; label: string; review: string }
+  { severity: 'Critical' | 'High' | 'Medium'; label: string; trigger: string; review: string }
 >;
 
 export function describeAlertMatch(match: ContentAlert['matches'][number]) {
