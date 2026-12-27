@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { AiCatalogRule } from '../src/domain/ai-usage';
+import { alertTone } from './labels';
 import { NetworkReportTable } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 import { useNetworkWrite } from './useNetworkWrite';
@@ -106,13 +107,13 @@ export function AiCatalog() {
         </p>
       )}
       {report.failed && (
-        <p className="alert alert-warning alert-soft text-sm" role="status">
+        <p className={`alert text-sm ${alertTone.warning}`} role="status">
           Could not refresh classification catalog.
         </p>
       )}
       {draft && (
         <form
-          className="card border border-base-300 bg-base-100"
+          className="card border border-base-content/15 bg-base-100"
           onSubmit={(event) => void submit(event)}
         >
           <div className="card-body p-4 sm:p-6 gap-3">
@@ -135,7 +136,7 @@ export function AiCatalog() {
               />
             ))}
             {(validation || update.error) && (
-              <p className="alert alert-error alert-soft text-sm" role="alert">
+              <p className={`alert text-sm ${alertTone.danger}`} role="alert">
                 {validation || update.error}
               </p>
             )}
@@ -216,7 +217,7 @@ function CatalogRuleFields({
   remove: () => void;
 }) {
   return (
-    <fieldset className="grid grid-cols-1 gap-x-3 sm:grid-cols-2 lg:grid-cols-3 border-t border-base-300 pt-2">
+    <fieldset className="grid grid-cols-1 gap-x-3 sm:grid-cols-2 lg:grid-cols-3 border-t border-base-content/15 pt-2">
       <legend className="sr-only">{`Catalog rule ${index + 1}`}</legend>
       <label className="fieldset">
         <span className="fieldset-legend">Rule ID</span>

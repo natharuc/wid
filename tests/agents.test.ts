@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
@@ -46,6 +46,49 @@ test('agent activation preserves other MCP entries and removes only WID, repeate
     await assert.rejects(
       settings.update((current) => ({ ...current, timezone: 'invalid/timezone' })),
     );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+test('Codex settings and instructions keep the line endings that the file uses', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'wid-line-endings-test-'));
+  try {
+    await mkdir(join(home, '.codex'));
+    const config = join(home, '.codex', 'config.toml');
+    const instructions = join(home, '.codex', 'AGENTS.md');
+    const settings = new SettingsStore(join(home, 'data'));
+    const manager = new AgentManager(settings, '/wid/cli.js', home, '/node');
+    const servers = async () =>
+      parse(await readFile(config, 'utf8')).mcp_servers as Record<string, { command: string }>;
+    const lineEndings = async (path: string) => [
+      ...new Set((await readFile(path, 'utf8')).match(/\r?\n|\r/g)),
+    ];
+    for (const eol of ['\r\n', '\n']) {
+      const model = `model = "user-model"${eol}`;
+      const other = `[mcp_servers.other]${eol}command = "other"${eol}`;
+      await writeFile(config, model);
+      await writeFile(instructions, `# My rules${eol}`);
+      await manager.setEnabled('codex', true);
+      await appendFile(config, other);
+      await appendFile(instructions, `Later rule.${eol}`);
+      await manager.setEnabled('codex', true);
+      assert.deepEqual(await lineEndings(config), [eol]);
+      assert.deepEqual(await lineEndings(instructions), [eol]);
+      assert.deepEqual(Object.keys(await servers()).sort(), ['other', 'wid']);
+      const enabled = await readFile(instructions, 'utf8');
+      assert.equal(enabled.split('<!-- wid:begin -->').length, 2);
+      await manager.setEnabled('codex', false);
+      assert.equal(await readFile(config, 'utf8'), model + other);
+      assert.equal(await readFile(instructions, 'utf8'), `# My rules${eol}Later rule.${eol}`);
+    }
+    // Earlier versions always wrote their block with line feeds.
+    await writeFile(
+      config,
+      'model = "user-model"\n\n# wid:begin\n[mcp_servers.wid]\ncommand = "/old"\nargs = ["/wid/cli.js"]\n# wid:end\n[mcp_servers.other]\r\ncommand = "other"\r\n',
+    );
+    await manager.setEnabled('codex', true);
+    assert.equal((await servers()).wid.command, '/node');
+    assert.equal((await servers()).other.command, 'other');
   } finally {
     await rm(home, { recursive: true, force: true });
   }

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { alertTone } from './labels';
 import type { NetworkSnapshot } from './network-api';
 
 export function observationTime(observedAt: string, timezone: string) {
@@ -22,7 +23,7 @@ export function NetworkSnapshots({
   const snapshot = snapshots.find((item) => item.id === selectedId) ?? snapshots[0];
 
   return (
-    <section className="card bg-base-100 border border-base-300">
+    <section className="card bg-base-100 border border-base-content/15">
       <div className="card-body p-4 sm:p-6 gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="card-title text-base">Observed sockets</h2>
@@ -64,7 +65,7 @@ function SnapshotDetails({ snapshot, timezone }: { snapshot: NetworkSnapshot; ti
         {snapshot.rows.length} observed {snapshot.rows.length === 1 ? 'socket' : 'sockets'}
       </p>
       {hasGaps && (
-        <div className="alert alert-warning alert-soft text-sm" role="status">
+        <div className={`alert text-sm ${alertTone.warning}`} role="status">
           <div>
             {snapshot.truncated && <p>This snapshot reached the socket limit.</p>}
             {snapshot.attributionSkipped > 0 && (

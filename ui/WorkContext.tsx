@@ -1,44 +1,44 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { CONTEXT_STORAGE_KEY, scopedPath, selectedContext } from './context-scope';
+import { usePlace } from './router';
 
 interface WorkScope {
   context: string;
   href: (path: string) => string;
-  select: (context: string) => void;
 }
 const WorkContext = createContext<WorkScope | undefined>(undefined);
-function remember(context: string) {
+const saved = () => {
   try {
-    localStorage.setItem(CONTEXT_STORAGE_KEY, context);
+    return localStorage.getItem(CONTEXT_STORAGE_KEY);
   } catch {
-    /* URL preserves scope without storage. */
+    return null;
   }
-}
+};
+
+// The address decides the context. Pages without one keep the last selection.
 export function WorkContextProvider({ children }: { children: ReactNode }) {
-  const [context] = useState(() => {
-    let saved = null;
-    try {
-      saved = localStorage.getItem(CONTEXT_STORAGE_KEY);
-    } catch {
-      /* Use explicit URL or overall view. */
-    }
-    return selectedContext(window.location.search, saved);
-  });
+  const { search } = usePlace();
+  const [selection, setSelection] = useState(saved);
+  const context = selectedContext(search, selection);
   useEffect(() => {
-    remember(context);
+    setSelection(context);
+    try {
+      localStorage.setItem(CONTEXT_STORAGE_KEY, context);
+    } catch {
+      // The address preserves the scope without storage.
+    }
   }, [context]);
-  const select = (next: string) => {
-    remember(next);
-    const path = window.location.pathname.startsWith('/task/')
-      ? '/tasks'
-      : `${window.location.pathname}${window.location.search}`;
-    window.location.assign(scopedPath(path, next));
-  };
-  return (
-    <WorkContext.Provider value={{ context, select, href: (path) => scopedPath(path, context) }}>
-      {children}
-    </WorkContext.Provider>
-  );
+  const href = useCallback((path: string) => scopedPath(path, context), [context]);
+  const value = useMemo(() => ({ context, href }), [context, href]);
+  return <WorkContext.Provider value={value}>{children}</WorkContext.Provider>;
 }
 export function useWorkContext(): WorkScope {
   const scope = useContext(WorkContext);

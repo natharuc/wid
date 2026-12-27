@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="wid-title">
-<title id="wid-title">WID — application icon</title>
-<rect width="512" height="512" fill="#1A1A1A"/><g fill="#FFFFFF" fill-rule="evenodd" transform="translate(-855.6939 -258.5814) scale(0.9567)"><path d="M 978.05 362.5 H 1158.912 C 1252.023 362.5 1345.984 417.257 1345.984 536.864 C 1345.984 639.947 1266.513 713.25 1161.214 713.25 H 978.05 Z M 1072.6 431.5 H 1156.121 C 1217.983 431.5 1260.964 472.578 1260.964 536.841 C 1260.964 598.322 1218.518 642.6 1156.397 642.6 H 1072.6 Z"/><path d="M 1150.75 449.7 L 1159.05 449.7 L 1159.05 533.05 L 1227.8 533.05 L 1227.8 541.3 L 1150.75 541.3 Z"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+<title id="t">WID</title>
+<rect width="512" height="512" fill="#1A1A1A"/>
+<path fill="#FFFFFF" d="M102.4 233.835 L148.945 233.835 L181.527 311.411 L214.109 233.835 L260.655 233.835 L204.8 366.823 L158.255 366.823Z"/>
+<path fill="#34D399" d="M214.109 233.835 L260.655 233.835 L293.236 311.411 L363.055 145.177 L409.6 145.177 L316.509 366.823 L269.964 366.823Z"/>
 </svg>

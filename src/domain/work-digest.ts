@@ -8,6 +8,8 @@ export interface DigestFact extends Omit<StructuredWork, 'day' | 'outcome'> {
   structured: boolean;
   occurredAt: string;
   recordedAt: string;
+  agent: string;
+  references: Task['references'];
 }
 export interface WorkDigestItem {
   taskId: string;
@@ -50,7 +52,10 @@ function legacySummary(note: string): string {
 const newestRecordedFirst = (left: DigestFact, right: DigestFact) =>
   Date.parse(right.recordedAt) - Date.parse(left.recordedAt);
 
-function digestFact(event: WorkEvent, originals: Map<string, WorkEvent>): DigestFact | undefined {
+export function digestFact(
+  event: WorkEvent,
+  originals: ReadonlyMap<string, WorkEvent>,
+): DigestFact | undefined {
   if (event.work)
     return {
       ...event.work,
@@ -58,6 +63,8 @@ function digestFact(event: WorkEvent, originals: Map<string, WorkEvent>): Digest
       structured: true,
       occurredAt: event.occurredAt,
       recordedAt: event.recordedAt,
+      agent: event.source.agent,
+      references: event.references ?? [],
     };
   const outcome = legacyOutcomes[event.kind];
   if (!outcome || (event.kind === 'corrected' && event.effort)) return undefined;
@@ -74,20 +81,43 @@ function digestFact(event: WorkEvent, originals: Map<string, WorkEvent>): Digest
     structured: false,
     occurredAt: event.occurredAt,
     recordedAt: event.recordedAt,
+    agent: event.source.agent,
+    references: event.references ?? [],
   };
 }
-export function makeWorkDigest(
+export function makeWorkDigests(
   tasks: Task[],
   events: WorkEvent[],
-  day: string,
+  days: readonly string[],
   timezone: string,
-): WorkDigest {
-  const relevant = effectiveFactEvents(events).filter((event) => eventDay(event, timezone) === day);
+): WorkDigest[] {
+  const byDay = new Map<string, WorkEvent[]>(days.map((day) => [day, []]));
+  for (const event of effectiveFactEvents(events))
+    byDay.get(eventDay(event, timezone))?.push(event);
   const originals = new Map(events.map((event) => [event.id, event]));
+  return days.map((day) => digestOfDay(tasks, byDay.get(day)!, originals, day));
+}
+
+export function makeWorkDigest(tasks: Task[], events: WorkEvent[], day: string, timezone: string) {
+  return makeWorkDigests(tasks, events, [day], timezone)[0];
+}
+
+function digestOfDay(
+  tasks: Task[],
+  relevant: WorkEvent[],
+  originals: ReadonlyMap<string, WorkEvent>,
+  day: string,
+): WorkDigest {
+  const byTask = new Map<string, WorkEvent[]>();
+  for (const event of relevant) {
+    const group = byTask.get(event.taskId);
+    if (group) group.push(event);
+    else byTask.set(event.taskId, [event]);
+  }
   const items: WorkDigestItem[] = [];
   for (const task of tasks) {
     const facts = new Map<string, DigestFact>();
-    for (const event of relevant.filter((event) => event.taskId === task.id)) {
+    for (const event of byTask.get(task.id) ?? []) {
       const fact = digestFact(event, originals);
       if (!fact) continue;
       const key = fact.episode

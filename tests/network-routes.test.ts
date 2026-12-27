@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pageFromPath } from '../ui/navigation';
-import { networkNavigationTarget } from '../ui/NetworkLink';
+import { pageFromPath, sectionOf } from '../ui/navigation';
+import { navigationTarget } from '../ui/router';
 import {
   legacyNetworkHref,
   networkAgentHref,
@@ -9,7 +9,7 @@ import {
   readNetworkRoute,
 } from '../ui/network-routes';
 
-test('network links intercept only ordinary same-tab navigation to WID network pages', () => {
+test('links open without a reload only for ordinary same-tab navigation to WID pages', () => {
   const current = 'http://127.0.0.1:4318/network/codex';
   const click = {
     button: 0,
@@ -19,14 +19,9 @@ test('network links intercept only ordinary same-tab navigation to WID network p
     shiftKey: false,
     defaultPrevented: false,
   };
-  assert.equal(
-    networkNavigationTarget('/network/traffic?days=7', current, click),
-    '/network/traffic?days=7',
-  );
-  assert.equal(
-    networkNavigationTarget('/network/alerts', current, click, '_self'),
-    '/network/alerts',
-  );
+  for (const href of ['/network/traffic?days=7', '/tasks?status=open&context=', '/task/abc'])
+    assert.equal(navigationTarget(href, current, click), href);
+  assert.equal(navigationTarget('/network/alerts', current, click, '_self'), '/network/alerts');
   for (const nativeClick of [
     { ...click, ctrlKey: true },
     { ...click, metaKey: true },
@@ -35,23 +30,39 @@ test('network links intercept only ordinary same-tab navigation to WID network p
     { ...click, button: 1 },
     { ...click, defaultPrevented: true },
   ]) {
-    assert.equal(networkNavigationTarget('/network/traffic', current, nativeClick), undefined);
+    assert.equal(navigationTarget('/network/traffic', current, nativeClick), undefined);
   }
   for (const href of [
-    '/tasks',
     '/api/network/status',
+    '/mcp/codex',
+    '/wid-app.svg',
     '/network#old-link',
     'http://localhost:4318/network/traffic',
     'http://127.0.0.1:1234/network',
     'https://[malformed/network',
   ]) {
-    assert.equal(networkNavigationTarget(href, current, click), undefined);
+    assert.equal(navigationTarget(href, current, click), undefined);
   }
-  assert.equal(networkNavigationTarget('/network/traffic', current, click, '_blank'), undefined);
-  assert.equal(
-    networkNavigationTarget('/network/traffic', current, click, undefined, true),
-    undefined,
-  );
+  assert.equal(navigationTarget('/network/traffic', current, click, '_blank'), undefined);
+  assert.equal(navigationTarget('/network/traffic', current, click, undefined, true), undefined);
+});
+
+test('each address opens its page and keeps the menu section selected', () => {
+  const sections = {
+    '/': 'overview',
+    '/journal': 'journal',
+    '/month': 'journal',
+    '/tasks/': 'tasks',
+    '/task/abc': 'tasks',
+    '/usage': 'usage',
+    '/security': 'security',
+    '/network/alerts': 'security',
+    '/search': undefined,
+    '/agents': 'agents',
+    '/settings': 'settings',
+  };
+  for (const [path, section] of Object.entries(sections))
+    assert.equal(sectionOf(pageFromPath(path)), section, path);
 });
 
 test('network paths round-trip report windows and agent identities', () => {

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
 import { NetworkCollection } from './NetworkCollection';
+import { alertTone, textTone } from './labels';
 import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
 import type { NetworkStatus } from './network-api';
 import type { useNetworkSession } from './useNetworkSession';
@@ -30,7 +31,7 @@ export function NetworkSettingsDialog({
   return (
     <dialog ref={dialog} className="modal" aria-labelledby={titleId} onClose={onClose}>
       <div className="modal-box w-11/12 max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden p-0">
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-base-300 p-4 sm:p-6">
+        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-base-content/15 p-4 sm:p-6">
           <h2 id={titleId} className="text-lg font-semibold">
             Network settings
           </h2>
@@ -55,12 +56,12 @@ export function NetworkSettingsDialog({
             Refresh collection
           </button>
           {session.notice && (
-            <p className="alert alert-error alert-soft text-sm" role="alert">
+            <p className={`alert text-sm ${alertTone.danger}`} role="alert">
               {session.notice}
             </p>
           )}
           {session.refreshError && (
-            <p className="alert alert-warning alert-soft text-sm" role="status">
+            <p className={`alert text-sm ${alertTone.warning}`} role="status">
               {session.refreshError}
             </p>
           )}
@@ -102,7 +103,7 @@ function NetworkHistoryActions({
     if (await run({ action: 'purge', body: { confirm: true } })) setConfirming(false);
   }
   return (
-    <section className="card bg-base-100 border border-base-300">
+    <section className="card bg-base-100 border border-base-content/15">
       <div className="card-body p-4 sm:p-6 gap-3">
         <h3 className="card-title text-base">Network history</h3>
         <p className="text-sm text-base-content/70">
@@ -121,7 +122,7 @@ function NetworkHistoryActions({
           {!confirming && (
             <button
               type="button"
-              className="btn btn-ghost text-error"
+              className={`btn btn-ghost ${textTone.danger}`}
               onClick={() => setConfirming(true)}
               disabled={busy || recording}
             >

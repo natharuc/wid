@@ -1,5 +1,5 @@
 import { networkPageHref } from './network-routes';
-import { NetworkLink } from './NetworkLink';
+import { Link } from './router';
 
 export function NetworkEvidenceCoverage({
   showTextCheckLink = true,
@@ -8,7 +8,7 @@ export function NetworkEvidenceCoverage({
 }) {
   return (
     <section
-      className="card rounded-box border border-base-300 bg-base-100"
+      className="card rounded-box border border-base-content/15 bg-base-100"
       aria-labelledby="network-evidence-heading"
     >
       <div className="card-body gap-4 p-4 sm:p-6">
@@ -21,7 +21,7 @@ export function NetworkEvidenceCoverage({
             period.
           </p>
         </div>
-        <dl className="divide-y divide-base-300 text-sm">
+        <dl className="divide-y divide-base-content/15 text-sm">
           <div className="grid gap-1 py-3 first:pt-0 sm:grid-cols-[1fr_2fr] sm:gap-4">
             <dt className="font-medium">Sensitive data sharing</dt>
             <dd className="space-y-1">
@@ -30,12 +30,12 @@ export function NetworkEvidenceCoverage({
                 Check selected text locally for credentials and personal data.
               </p>
               {showTextCheckLink && (
-                <NetworkLink
+                <Link
                   href={networkPageHref('check')}
                   className="link link-hover link-primary inline-block"
                 >
                   Open local text check
-                </NetworkLink>
+                </Link>
               )}
             </dd>
           </div>

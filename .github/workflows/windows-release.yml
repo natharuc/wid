@@ -71,6 +71,7 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: npm ci --ignore-scripts
+      # npm pack takes dist from here. The MSI compiles its own files.
       - run: npm run build
       - run: |
           dotnet tool install --global wix --version 6.0.2

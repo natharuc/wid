@@ -38,6 +38,9 @@ $finalize = Read-ExecuteSequence 'InstallFinalize'
 if ($removePrevious -le $initialize -or $removePrevious -ge $finalize) {
     throw 'The previous WID version must be removed inside the installation transaction.'
 }
+# 512 includes the current version in the versions that this package replaces.
+$replaced = Read-MsiValue "SELECT Attributes FROM Upgrade WHERE ActionProperty='WIX_UPGRADE_DETECTED'"
+if (!([int]$replaced -band 512)) { throw 'The MSI must replace an installed build of the same version.' }
 
 $extraction = Join-Path (Split-Path -Parent $package) 'administrative-image'
 if (Test-Path -LiteralPath $extraction) { throw 'The administrative image path is already in use.' }
@@ -50,11 +53,7 @@ if (!$extracted.WaitForExit(120000)) {
 if ($extracted.ExitCode -ne 0) { throw "MSI administrative extraction failed ($($extracted.ExitCode))." }
 $service = @(Get-ChildItem -LiteralPath $extraction -Recurse -Filter 'Wid.Service.exe')
 if ($service.Count -ne 1) { throw 'The service executable was not packaged exactly once.' }
-$application = Join-Path $service[0].DirectoryName 'app\dist\server\cli.js'
-$node = Join-Path $service[0].DirectoryName 'runtime\node.exe'
 $runtime = Join-Path $service[0].DirectoryName 'runtime\Wid.WindowsRuntime.exe'
 if (!(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'The native Windows runtime is missing.' }
-if ((& $node $application --version) -ne $version -or $LASTEXITCODE -ne 0) {
-    throw 'The packaged Node runtime cannot load the expected WID application.'
-}
-Write-Output "Verified WID MSI $version, service registration, transactional upgrade, and extracted application."
+& (Join-Path $PSScriptRoot 'Test-PackagedServer.ps1') -InstallationDirectory $service[0].DirectoryName -Version $version
+Write-Output "Verified WID MSI $version, service registration, transactional upgrade, and extracted server."

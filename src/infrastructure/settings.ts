@@ -15,6 +15,8 @@ export const settingsSchema = z.object({
   port: z.number().int().min(1024).max(65535).default(4318),
   codexContentProtection: contentProtectionMode.default('off'),
   claudeContentProtection: contentProtectionMode.default('off'),
+  // Reading the conversation files of local agents starts only after the person allows it.
+  aiHistory: z.boolean().default(false),
   timezone: z
     .string()
     .default('America/Sao_Paulo')

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileText, Pilcrow } from 'lucide-react';
+import { alertTone } from './labels';
 import { checkLocalText, type ProtectionFinding } from './network-api';
 import { contentCategoryDetails } from '../src/domain/content-alert';
 
@@ -70,7 +71,7 @@ export function LocalProtectionCheck() {
   }
 
   return (
-    <section className="card bg-base-100 border border-base-300">
+    <section className="card bg-base-100 border border-base-content/15">
       <form className="card-body p-4 sm:p-6 gap-3" onSubmit={submit} autoComplete="off">
         <h2 className="card-title text-base">Check before sharing</h2>
         <p className="text-sm text-base-content/70">
@@ -130,7 +131,7 @@ export function LocalProtectionCheck() {
           </button>
         </div>
         {error && (
-          <p className="alert alert-error alert-soft text-sm" role="alert">
+          <p className={`alert text-sm ${alertTone.danger}`} role="alert">
             {error}
           </p>
         )}
@@ -149,7 +150,7 @@ function ProtectionFindings({ findings }: { findings: ProtectionFinding[] }) {
     );
   }
   return (
-    <div className="alert alert-warning alert-soft text-sm" aria-live="polite">
+    <div className={`alert text-sm ${alertTone.warning}`} aria-live="polite">
       <div>
         <p className="font-medium">Review these matches before sharing.</p>
         <ul className="list-disc pl-5 mt-2 space-y-1">

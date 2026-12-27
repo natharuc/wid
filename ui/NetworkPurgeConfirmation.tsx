@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { alertTone } from './labels';
 import { useNetworkReport } from './useNetworkReport';
 
 export function NetworkPurgeConfirmation<Preview>({
@@ -18,7 +19,7 @@ export function NetworkPurgeConfirmation<Preview>({
 }) {
   const preview = useNetworkReport<Preview>(path);
   return (
-    <div className="alert alert-warning alert-soft text-sm">
+    <div className={`alert text-sm ${alertTone.warning}`}>
       <div className="space-y-3">
         {preview.loading && <p role="status">Loading removal preview…</p>}
         {preview.failed && <p role="alert">Could not load the removal preview.</p>}

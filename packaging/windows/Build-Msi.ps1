@@ -25,10 +25,12 @@ try {
     foreach ($manifest in @('package.json', 'package-lock.json', 'LICENSE')) {
         Copy-Item -LiteralPath (Join-Path $repository $manifest) -Destination $app.FullName
     }
-    $compiled = New-Item -ItemType Directory -Path (Join-Path $app.FullName 'dist')
-    foreach ($target in @('server', 'web')) {
-        Copy-Item -LiteralPath (Join-Path $repository "dist\$target") -Destination $compiled.FullName -Recurse
-    }
+    # Compiled here, because a copy of the dist folder could be old or incomplete.
+    $compiled = Join-Path $app.FullName 'dist'
+    & $node node_modules\typescript\bin\tsc -p tsconfig.server.json --outDir (Join-Path $compiled 'server')
+    if ($LASTEXITCODE -ne 0) { throw 'The server could not be compiled.' }
+    & $node node_modules\vite\bin\vite.js build --config vite.config.ts --outDir (Join-Path $compiled 'web') --emptyOutDir
+    if ($LASTEXITCODE -ne 0) { throw 'The pages could not be built.' }
     npm ci --prefix $app.FullName --omit=dev --ignore-scripts --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'The production npm dependencies could not be installed.' }
     $nativePath = Join-Path $repository 'native\windows-service'

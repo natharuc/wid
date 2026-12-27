@@ -4,11 +4,13 @@ import {
   createSchema,
   contextSchema,
   daySchema,
+  monthSchema,
   recordSchema,
   sourceSchema,
   type Source,
 } from '../domain/work.js';
-import { rules } from '../infrastructure/agent-rules.js';
+import { agentCatalog } from '../infrastructure/agent-catalog.js';
+import { rules, rulesReminder } from '../infrastructure/agent-rules.js';
 import { VERSION } from '../version.js';
 import {
   networkMcpDays,
@@ -16,15 +18,8 @@ import {
   type NetworkMcpGateway,
   type NetworkMcpKind,
 } from './network-mcp.js';
+import { searchQuerySchema, taskEventsSchema, taskQuerySchema, type WorkGateway } from './views.js';
 
-export interface WorkGateway {
-  create(input: unknown, source: Source): Promise<unknown>;
-  record(input: unknown, source: Source): Promise<unknown>;
-  snapshot(context?: string): Promise<unknown>;
-  day(day: string, context?: string): Promise<unknown>;
-  month(month: string, context?: string): Promise<unknown>;
-  contexts(): Promise<unknown>;
-}
 const identity = { sessionId: sourceSchema.shape.sessionId, chatUrl: sourceSchema.shape.chatUrl };
 const estimateSchema = z.object({
   taskId: z.string().uuid(),
@@ -41,7 +36,13 @@ export function makeMcp(
   network?: NetworkMcpGateway,
   protectPrompt?: (prompt: string) => Promise<unknown>,
 ) {
-  const server = new McpServer({ name: 'wid', version: VERSION }, { instructions: rules });
+  const hasGlobalRules = Object.entries(agentCatalog).some(
+    ([id, { globalRules }]) => id === agent && globalRules,
+  );
+  const server = new McpServer(
+    { name: 'wid', version: VERSION },
+    { instructions: hasGlobalRules ? rulesReminder : rules },
+  );
   const result = async (action: () => Promise<unknown>) => {
     try {
       return { content: [{ type: 'text' as const, text: JSON.stringify(await action()) }] };
@@ -52,11 +53,12 @@ export function makeMcp(
       };
     }
   };
+  const reading = { annotations: { readOnlyHint: true, openWorldHint: false } };
   server.registerTool(
     'wid_create_task',
     {
       description:
-        'Register user work intention with a free-form context chosen by the agent. First consult wid_list_contexts and search existing tasks. Always pass context explicitly; no fixed catalog. Optionally attach work with outcome=planned and structured source evidence; do not describe intentions as delivered work. Later checkpoints belong in wid_record_event. Company/project and external references are optional.',
+        'Create a task for new user work. Look for an existing one with wid_list_tasks first and always pass context. work is optional here and describes the intention, with outcome=planned; results belong in wid_record_event.',
       inputSchema: createSchema.safeExtend(identity).shape,
     },
     (input) =>
@@ -68,7 +70,7 @@ export function makeMcp(
     'wid_record_event',
     {
       description:
-        'Record a concise result with structured work={day,summary,outcome,actor,evidence,episode?}. Use kind=work_recorded for a neutral fact on any task, including closed tasks, or attach work to an actual lifecycle event. Evidence requires stable immutable id, kind and a redacted summary; original sourceId/time are optional and must not be invented. episode.window is observed conversation time, NEVER human duration. Same episode id on a task/day revises its COMPLETE summary. Work records never carry effort. Historical_note still requires original occurredAt with UTC offset and preserves status. Use references_added for current task links, context_changed for regrouping, and corrected with correctsEventId plus work to correct a factual summary. Preserve idempotency keys and read current history before updating.',
+        'Record a fact on a task, usually with work={day,summary,outcome,actor,evidence,episode?}. work_recorded keeps the status and also works on closed tasks. started, progressed, blocked, decided, completed and cancelled describe real transitions. historical_note needs the original occurredAt with UTC offset. references_added adds links, context_changed regroups the task, and corrected needs correctsEventId plus replacement work. An evidence id never changes content. The same episode id on a task and day replaces its earlier summary. episode.window is an observed conversation window, never a duration of human work.',
       inputSchema: { ...recordSchema.shape, ...identity },
     },
     (input) =>
@@ -80,7 +82,7 @@ export function makeMcp(
     'wid_estimate_day',
     {
       description:
-        'Estimate TOTAL human minutes on one task and local day from conversation evidence. Cumulative snapshot, never increment. Read report_day first. Provide basis and confidence. Do not count agent/job/wait runtime as human work.',
+        'Set the estimated TOTAL human minutes of one task on a local day. It replaces the previous total, so read wid_report_day first. Explain the evidence in basis. Agent runtime and waiting never count.',
       inputSchema: estimateSchema.shape,
     },
     (input) =>
@@ -106,32 +108,39 @@ export function makeMcp(
     'wid_list_tasks',
     {
       description:
-        'List persistent tasks and history, optionally filtered by free-form context; reuse matching tasks.',
-      inputSchema: { query: z.string().max(200).optional(), context: contextSchema.optional() },
+        'Find or list tasks, most recently updated first, with their latest fact. query matches title, project, company, context and links, ignoring accents; without a complete match it returns the closest tasks. status accepts open, closed or one status.',
+      inputSchema: taskQuerySchema.shape,
+      ...reading,
     },
-    (input) =>
-      result(async () => {
-        const snapshot = (await gateway.snapshot(input.context)) as {
-          tasks: { id: string; title: string; company: string; project: string; context: string }[];
-          events: { taskId: string }[];
-        };
-        if (!input.query) return snapshot;
-        const query = input.query.toLocaleLowerCase();
-        const tasks = snapshot.tasks.filter((task) =>
-          `${task.title} ${task.company} ${task.project} ${task.context}`
-            .toLocaleLowerCase()
-            .includes(query),
-        );
-        const ids = new Set(tasks.map((task) => task.id));
-        return { tasks, events: snapshot.events.filter((event) => ids.has(event.taskId)) };
-      }),
+    (input) => result(() => gateway.tasks(input)),
+  );
+  server.registerTool(
+    'wid_get_task',
+    {
+      description:
+        'Read one task with its totals and newest records, including evidence and episode IDs. Continue with before=nextBefore for older records.',
+      inputSchema: { taskId: z.uuid(), ...taskEventsSchema.shape },
+      ...reading,
+    },
+    ({ taskId, ...input }) => result(() => gateway.task(taskId, input)),
+  );
+  server.registerTool(
+    'wid_search_history',
+    {
+      description:
+        'Search everything recorded in the journal by words, newest day first. Use it for questions such as when, where or how something was done. from and to are local days.',
+      inputSchema: searchQuerySchema.shape,
+      ...reading,
+    },
+    (input) => result(() => gateway.search(input)),
   );
   server.registerTool(
     'wid_report_day',
     {
       description:
-        'Human time by task on local day; measured and estimated totals separate from agent/wait. Unknown coverage is not zero work.',
+        'What was recorded on a local day, by task, with human time (measured and estimated) apart from agent and waiting time. Unknown coverage is not zero work.',
       inputSchema: { day: daySchema, context: contextSchema.optional() },
+      ...reading,
     },
     (input) => result(() => gateway.day(input.day, input.context)),
   );
@@ -139,20 +148,18 @@ export function makeMcp(
     'wid_report_month',
     {
       description:
-        'Answer how many hours the user worked in a month. Report recorded human total, measured/estimated portions, coverage gaps, and overlap warnings. Never claim complete coverage.',
-      inputSchema: {
-        month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-        context: contextSchema.optional(),
-      },
+        'Recorded human time and activity of a month: total, measured and estimated parts, gaps and overlap warnings. Coverage is always partial.',
+      inputSchema: { month: monthSchema, context: contextSchema.optional() },
+      ...reading,
     },
     (input) => result(() => gateway.month(input.month, input.context)),
   );
   server.registerTool(
     'wid_list_contexts',
     {
-      description:
-        'List dynamic context names and task counts. There is no fixed catalog: the agent may reuse an existing name or create any new context through wid_create_task or wid_record_event kind=context_changed.',
+      description: 'List the context names in use and their task counts. Any new name is allowed.',
       inputSchema: {},
+      ...reading,
     },
     () => result(() => gateway.contexts()),
   );
@@ -160,7 +167,8 @@ export function makeMcp(
     server.registerTool(
       'wid_check_local_prompt',
       {
-        description: 'Run the configured local UserPromptSubmit check. Returns a decision without including the prompt.',
+        description:
+          'Run the configured local UserPromptSubmit check. Returns a decision without including the prompt.',
         inputSchema: { prompt: z.string() },
         annotations: { openWorldHint: false },
       },

@@ -13,10 +13,12 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { NetworkFinding } from '../src/domain/network-risk.js';
 import type { NetworkSnapshot } from '../src/domain/network-snapshot.js';
+import { JournalKey } from '../src/infrastructure/journal-key.js';
 import { NetworkFiles } from '../src/infrastructure/network-files.js';
 import { PrivateNetworkDirectory } from '../src/infrastructure/private-network-directory.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
-import { makeMcp, type WorkGateway } from '../src/interface/mcp.js';
+import { makeMcp } from '../src/interface/mcp.js';
+import type { WorkGateway } from '../src/interface/views.js';
 import { NetworkMcpAccess, networkMcpAggregate } from '../src/interface/network-mcp.js';
 import { instanceId } from '../src/runtime.js';
 
@@ -24,7 +26,9 @@ const timezone = 'America/Sao_Paulo';
 const work: WorkGateway = {
   create: async () => ({}),
   record: async () => ({}),
-  snapshot: async () => ({ tasks: [], events: [] }),
+  tasks: async () => ({ total: 0, tasks: [] }),
+  task: async () => ({}),
+  search: async () => ({ total: 0, matches: [] }),
   day: async () => ({}),
   month: async () => ({}),
   contexts: async () => [],
@@ -224,7 +228,8 @@ test(
     let networkKey: string | undefined;
     let enabled = true;
     let unauthenticatedRequests = 0;
-    let authenticatedWorkRequests = 0;
+    const workAuthorizations: (string | undefined)[] = [];
+    const journalKey = new JournalKey(directory);
     let reportCalls = 0;
     const aggregate = await emptyNetworkReport();
     const backend = createServer((req, res) => {
@@ -232,9 +237,12 @@ test(
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(value));
       };
-      if (req.url === '/health') return send({ service: 'wid', instanceId: instanceId(directory) });
+      if (req.url === '/health')
+        return void journalKey
+          .prove(String(req.headers['x-wid-challenge']))
+          .then((proof) => send({ service: 'wid', instanceId: instanceId(directory), proof }));
       if (req.url === '/api/agent/codex/contexts') {
-        if (req.headers.authorization) authenticatedWorkRequests++;
+        workAuthorizations.push(req.headers.authorization);
         return send([]);
       }
       if (!req.url?.startsWith('/api/network/agent/codex/')) return send({}, 404);
@@ -313,7 +321,9 @@ test(
         assert.equal((await client.callTool(query)).isError, true);
         assert.equal(reportCalls, 1);
         assert.equal(unauthenticatedRequests, 0);
-        assert.equal(authenticatedWorkRequests, 0);
+        // Journal requests carry only the journal key, never the network owner key.
+        assert.deepEqual(workAuthorizations, [`Bearer ${await journalKey.provision()}`]);
+        assert.notEqual(workAuthorizations[0], `Bearer ${networkKey}`);
       } finally {
         await client.close();
       }

@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { defaultDataDir, agentIds, promptProtectionSetting } from './infrastructure/settings.js';
 import { rules } from './infrastructure/agent-rules.js';
+import { JournalKey } from './infrastructure/journal-key.js';
 import {
   cliPath,
   composition,
@@ -60,7 +61,7 @@ async function main() {
   const { settings, agents } = composition(directory);
   if (values.help || command === 'help')
     return console.log(
-      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service, no telemetry or transcript collection.`,
+      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid access               Print the local key for clients that use the HTTP address\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid network share|unshare --agent <id> [--consent]  Totals that an agent may read\nwid ai report|import     Request totals; import reads JSON from stdin with --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid security report      Alerts and coverage as JSON\nwid security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service. It sends none of your data.`,
     );
   switch (command) {
     case 'setup':
@@ -88,17 +89,27 @@ async function main() {
       await setDesiredState(directory, 'running');
       break;
     case 'service-migrate-agents': {
-      if (!usesWindowsService()) throw new Error('Run this command with the installed Windows service runtime.');
+      if (!usesWindowsService())
+        throw new Error('Run this command with the installed Windows service runtime.');
       const config = await settings.read();
+      const failures: string[] = [];
       for (const agent of agentIds) {
         const protectionAgent = promptProtectionAgent.safeParse(agent);
-        const protectionEnabled = protectionAgent.success && config[promptProtectionSetting[protectionAgent.data]] !== 'off';
-        if (config.agents[agent] || protectionEnabled) await agents.setEnabled(agent, true, true);
-        if (protectionAgent.success) {
-          if (protectionEnabled) await installMcpPromptHook(protectionAgent.data);
-          else await migrateMcpPromptHook(protectionAgent.data);
+        const protectionEnabled =
+          protectionAgent.success &&
+          config[promptProtectionSetting[protectionAgent.data]] !== 'off';
+        try {
+          if (config.agents[agent] || protectionEnabled) await agents.setEnabled(agent, true, true);
+          if (protectionAgent.success) {
+            if (protectionEnabled) await installMcpPromptHook(protectionAgent.data);
+            else await migrateMcpPromptHook(protectionAgent.data);
+          }
+        } catch (error) {
+          failures.push(`${agent}: ${error instanceof Error ? error.message : error}`);
         }
       }
+      if (failures.length)
+        throw new Error(`Some agent settings were not updated. ${failures.join(' ')}`);
       break;
     }
     case 'autostart':
@@ -141,9 +152,18 @@ async function main() {
           year: 'numeric',
           month: '2-digit',
         }).format(new Date());
-      const response = await fetch(`${url}/api/month/${encodeURIComponent(month)}`);
+      const response = await fetch(`${url}/api/month/${encodeURIComponent(month)}`, {
+        headers: { Authorization: `Bearer ${await new JournalKey(directory).read()}` },
+      });
       if (!response.ok) throw new Error('Use YYYY-MM for the report month.');
       console.log(JSON.stringify(await response.json(), null, 2));
+      break;
+    }
+    case 'access': {
+      const key = await new JournalKey(directory).read();
+      if (!key)
+        throw new Error('WID creates the local key when it starts. Start it and try again.');
+      console.log(key);
       break;
     }
     case 'network':
@@ -164,7 +184,8 @@ async function main() {
         if (mode !== 'off') {
           if (process.platform !== 'win32') throw new Error('WID content hooks require Windows.');
           if (usesWindowsService()) await installMcpPromptHook(agent);
-          else await installPromptProtectionHook(
+          else
+            await installPromptProtectionHook(
               agent,
               promptProtectionHookCommand(agent, process.execPath, cliPath, directory),
             );

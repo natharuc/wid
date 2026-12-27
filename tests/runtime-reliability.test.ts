@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeLog } from '../src/infrastructure/runtime-log.js';
+import { JournalKey } from '../src/infrastructure/journal-key.js';
 import { NetworkFiles } from '../src/infrastructure/network-files.js';
 import { defaultNetworkSettings } from '../src/domain/network-snapshot.js';
 import { acquireRuntimeLease, runtimeLeaseOwner } from '../src/infrastructure/runtime-lease.js';
@@ -241,7 +242,18 @@ test(
           .then(Number)
           .catch(() => 0);
       const originalPid = await pid();
-      await fetch(`${url}/api/shutdown`, { method: 'POST', headers: { 'X-WID-Client': 'wid' } });
+      const headers = {
+        'X-WID-Client': 'wid',
+        Authorization: `Bearer ${await new JournalKey(directory).provision()}`,
+      };
+      assert.equal((await fetch(`${url}/api/tasks`)).status, 401);
+      assert.equal((await fetch(`${url}/mcp/codex`, { method: 'POST' })).status, 401);
+      assert.equal(
+        (await fetch(`${url}/api/shutdown`, { method: 'POST', headers: { 'X-WID-Client': 'wid' } }))
+          .status,
+        401,
+      );
+      await fetch(`${url}/api/shutdown`, { method: 'POST', headers });
       await waitFor(
         async () => (await pid()) !== originalPid && (await isHealthy(url, directory)),
         'Backend did not recover after graceful exit.',
@@ -249,7 +261,7 @@ test(
       const recoveredPid = await pid();
       assert.ok(recoveredPid > 0);
       const snapshot = async () =>
-        (await (await fetch(`${url}/api/snapshot`)).json()) as {
+        (await (await fetch(`${url}/api/export`, { headers })).json()) as {
           tasks: { id: string }[];
           events: { id: string }[];
         };

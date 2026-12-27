@@ -1,41 +1,18 @@
+import { randomBytes } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WorkService } from './application/work-service.js';
-import { openDatabase, migrate } from './infrastructure/database.js';
-import { SqlWorkStore } from './infrastructure/work-store.js';
 import { SettingsStore } from './infrastructure/settings.js';
 import { AgentManager } from './infrastructure/agents.js';
-import { createApp } from './interface/http.js';
+import { JournalKey } from './infrastructure/journal-key.js';
 import { instanceId } from './infrastructure/runtime-identity.js';
-import { acquireRuntimeLease } from './infrastructure/runtime-lease.js';
 import { RuntimeLog, diagnosticError } from './infrastructure/runtime-log.js';
 import { readDesiredState } from './infrastructure/runtime-state.js';
 import { superviseRuntime, type SupervisorOptions } from './infrastructure/runtime-supervisor.js';
 import { WindowsAutostart } from './infrastructure/windows-autostart.js';
-import { usesWindowsService } from './infrastructure/windows-runtime.js';
-import { NetworkFiles } from './infrastructure/network-files.js';
-import { NetworkSnapshots } from './application/network-snapshots.js';
-import { WindowsNetworkCollector } from './infrastructure/windows-network-collector.js';
-import { PrivateNetworkDirectory } from './infrastructure/private-network-directory.js';
-import { AiReports } from './application/ai-reports.js';
-import { AiReportFiles } from './infrastructure/ai-report-files.js';
-import { NetworkRisk } from './application/network-risk.js';
-import { NetworkRiskFiles } from './infrastructure/network-risk-files.js';
-import { classifyApplication } from './domain/ai-app-catalog.js';
-import { NetworkMcpAccess } from './interface/network-mcp.js';
-import { NetworkBrowserSessions } from './interface/network-browser-sessions.js';
-import { verifyWindowsPeerOwner } from './infrastructure/windows-peer-owner.js';
-import { suggestAgentApplications } from './domain/network-agent-scope.js';
-import { AiCallTelemetry } from './application/ai-call-telemetry.js';
-import { AiCallTelemetryFiles } from './infrastructure/ai-call-telemetry-files.js';
-import {
-  configureAgentTelemetry,
-  configuredAgentTelemetryApplications,
-} from './infrastructure/agent-telemetry-configuration.js';
+import { terminalCommand, usesWindowsService } from './infrastructure/windows-runtime.js';
 
 export { instanceId } from './infrastructure/runtime-identity.js';
 export { readDesiredState, setDesiredState } from './infrastructure/runtime-state.js';
@@ -48,15 +25,28 @@ export async function serviceUrl(directory: string) {
   return `http://127.0.0.1:${(await new SettingsStore(directory).read()).port}`;
 }
 
+// Another program can listen on the port while WID is stopped. The answer proves that the service
+// holds the local key, before any key or record is sent to it.
 export async function probeService(
   url: string,
   directory: string,
 ): Promise<'own' | 'foreign' | 'unavailable'> {
+  const challenge = randomBytes(24).toString('base64url');
   try {
-    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(700) });
+    const response = await fetch(`${url}/health`, {
+      headers: { 'X-WID-Challenge': challenge },
+      signal: AbortSignal.timeout(700),
+    });
     try {
-      const result = (await response.json()) as { service?: string; instanceId?: string };
-      return response.ok && result.service === 'wid' && result.instanceId === instanceId(directory)
+      const result = (await response.json()) as {
+        service?: string;
+        instanceId?: string;
+        proof?: unknown;
+      };
+      return response.ok &&
+        result.service === 'wid' &&
+        result.instanceId === instanceId(directory) &&
+        (await new JournalKey(directory).accepts(challenge, result.proof))
         ? 'own'
         : 'foreign';
     } catch {
@@ -76,197 +66,17 @@ export async function isHealthy(url: string, directory?: string) {
   }
 }
 
-async function requireRunning(directory: string) {
+export async function requireRunning(directory: string) {
   if ((await readDesiredState(directory)) === 'stopped')
-    throw new Error('WID was stopped explicitly. Run wid start to resume it.');
+    throw new Error(
+      `WID was stopped explicitly. Run ${terminalCommand(cliPath)} start to resume it.`,
+    );
 }
 
+// Agent processes import this module, so the server and its dependencies load only on demand.
 export async function runServer(directory: string) {
-  await requireRunning(directory);
-  const lease = await acquireRuntimeLease(directory, 'service');
-  const log = new RuntimeLog(directory, undefined, 'backend');
-  const networkFiles = new NetworkFiles(directory);
-  const privateNetwork = new PrivateNetworkDirectory(directory);
-  const ai = new AiReports(new AiReportFiles(privateNetwork));
-  const callTelemetry = new AiCallTelemetry(new AiCallTelemetryFiles(privateNetwork));
-  const risk = new NetworkRisk(new NetworkRiskFiles(directory));
-  const { settings, agents } = composition(directory);
-  const detectNetworkApplications = async () => suggestAgentApplications(await agents.list());
-  const network = new NetworkSnapshots(
-    new WindowsNetworkCollector(),
-    networkFiles,
-    async (snapshot) => {
-      const rules = await ai.classificationRules();
-      await risk.observe(
-        snapshot,
-        undefined,
-        (application) => classifyApplication(application, rules)?.service ?? null,
-      );
-    },
-    () => risk.prune(),
-    detectNetworkApplications,
-  );
-  let database: Awaited<ReturnType<typeof openDatabase>> | undefined;
-  await log.write('backend_starting');
-  try {
-    await requireRunning(directory);
-    const config = await settings.read();
-    database = await openDatabase(join(directory, 'postgres'), process.env.WID_DATABASE_URL);
-    await migrate(database);
-    await requireRunning(directory);
-    const work = new WorkService(
-      new SqlWorkStore(database),
-      undefined,
-      async () => (await settings.read()).timezone,
-    );
-    let closing = false;
-    let networkSetup: Promise<void> | undefined;
-    let telemetrySetup: Promise<void> | undefined;
-    const windows = process.platform === 'win32';
-    const defaultInstall =
-      windows &&
-      resolve(directory).toLowerCase() ===
-        resolve(
-          process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'),
-          'wid',
-        ).toLowerCase();
-    const configureTelemetry = () => {
-      if (!defaultInstall || closing || telemetrySetup) return;
-      telemetrySetup = (async () => {
-        const localOwnerKey = await networkFiles.getAccessKey();
-        if (!localOwnerKey) return;
-        const installed = await agents.list();
-        const eligible = [];
-        for (const agent of installed) {
-          if (!agent.detected || (agent.id !== 'codex' && agent.id !== 'gemini')) continue;
-          const application = agent.id === 'gemini' ? 'gemini-cli' : agent.id;
-          if ((await network.capturePermission(application)).recording) eligible.push(agent);
-        }
-        const results = await configureAgentTelemetry({
-          agents: eligible,
-          port: config.port,
-          localOwnerKey,
-        });
-        for (const result of results) {
-          if (!result.configured)
-            await log.write('local_call_telemetry_setup_failed', { agent: result.agent });
-        }
-      })()
-        .catch(() => log.write('local_call_telemetry_setup_failed'))
-        .finally(() => {
-          telemetrySetup = undefined;
-        });
-    };
-    let telemetryTimer: NodeJS.Timeout | undefined;
-    const initializeNetwork = () => {
-      if (!windows) return Promise.resolve();
-      networkSetup ??= networkFiles
-        .provisionAccessKey()
-        .then(() => {
-          if (!closing) {
-            network.start();
-            configureTelemetry();
-            if (defaultInstall) {
-              telemetryTimer = setInterval(configureTelemetry, 60_000);
-              telemetryTimer.unref();
-            }
-          }
-        })
-        .catch((error) => {
-          networkSetup = undefined;
-          throw error;
-        });
-      return networkSetup;
-    };
-    const close = async (reason: string) => {
-      if (closing) return;
-      closing = true;
-      clearInterval(telemetryTimer);
-      await log.write('backend_stopping', { reason });
-      const drained = new Promise<void>((done, reject) =>
-        server.close((error) => (error ? reject(error) : done())),
-      );
-      server.closeIdleConnections();
-      await drained;
-      await networkSetup?.catch(() => {});
-      await telemetrySetup;
-      await network.close();
-      await database!.close();
-      await log.write('backend_stopped', { reason });
-      await lease.release();
-      process.removeListener('SIGINT', interrupt);
-      process.removeListener('SIGTERM', terminate);
-      process.exitCode = 0;
-    };
-    const interrupt = () => {
-      void close('SIGINT');
-    };
-    const terminate = () => {
-      void close('SIGTERM');
-    };
-    const app = createApp({
-      work,
-      settings,
-      agents,
-      instanceId: instanceId(directory),
-      webPath: fileURLToPath(new URL('../web/', import.meta.url)),
-      aiCallTelemetry: windows
-        ? {
-            telemetry: callTelemetry,
-            key: () => networkFiles.getAccessKey(),
-            timezone: async () => (await settings.read()).timezone,
-            capturePermission: (application) => network.capturePermission(application),
-          }
-        : undefined,
-      network: {
-        network,
-        ai,
-        risk,
-        promptProtectionModes: async () => {
-          const { codexContentProtection, claudeContentProtection } = await settings.read();
-          return { codex: codexContentProtection, claude: claudeContentProtection };
-        },
-        agentAccess: new NetworkMcpAccess(privateNetwork),
-        agentEnabled: async (agent) => (await settings.read()).agents[agent],
-        authorizes: (header) => networkFiles.authorizes(header),
-        timezone: async () => (await settings.read()).timezone,
-        browserSessions:
-          process.platform === 'win32'
-            ? new NetworkBrowserSessions(verifyWindowsPeerOwner)
-            : undefined,
-        initializeNetwork,
-        suggestedApplications: detectNetworkApplications,
-        automaticUsage: windows
-          ? (days, timezone) => callTelemetry.usage(days, timezone)
-          : undefined,
-        usageAlerts: windows ? (days, timezone) => callTelemetry.usageAlerts(days, timezone) : undefined,
-        configuredTelemetryApplications: windows
-          ? async () => {
-              const key = await networkFiles.getAccessKey();
-              return key ? configuredAgentTelemetryApplications(config.port, key) : [];
-            }
-          : undefined,
-      },
-      onShutdown: () => {
-        void close('shutdown_requested');
-      },
-    });
-    const server = app.listen(config.port, '127.0.0.1');
-    await new Promise<void>((done, reject) => {
-      server.once('listening', done);
-      server.once('error', reject);
-    });
-    process.once('SIGINT', interrupt);
-    process.once('SIGTERM', terminate);
-    void initializeNetwork().catch(() => log.write('network_setup_unavailable'));
-    await log.write('backend_listening', { port: config.port, instanceId: instanceId(directory) });
-    console.log(`WID http://127.0.0.1:${config.port}\nData: ${directory}`);
-  } catch (error) {
-    await log.write('backend_start_failed', diagnosticError(error));
-    await database?.close();
-    await lease.release();
-    throw error;
-  }
+  const server = await import('./server.js');
+  return server.runServer(directory);
 }
 
 export interface EnsureOptions {
@@ -289,8 +99,9 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
   const executable = options.cliPath ?? cliPath;
   if (executable.endsWith('.ts') && !options.nodeArgs?.length)
     throw new Error('Run npm run build before starting in the background.');
-  const log = new RuntimeLog(directory);
   const managedByWindows = usesWindowsService();
+  // An agent can run inside an app that keeps new files to itself. The service has its own log.
+  const log = managedByWindows ? undefined : new RuntimeLog(directory);
   const autostart =
     managedByWindows || options.autostart === false
       ? undefined
@@ -304,12 +115,10 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
             })
           : undefined));
   let failure: Error | undefined;
-  if (managedByWindows) {
-    await log.write('windows_service_readiness_requested');
-  } else if (autostart && (await autostart.status()).installed) {
+  if (log && autostart && (await autostart.status()).installed) {
     await log.write('scheduled_supervisor_start_requested');
     await autostart.start();
-  } else {
+  } else if (log) {
     await log.write('background_start_requested');
     const child = spawn(
       options.nodePath ?? process.execPath,
@@ -337,9 +146,11 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
       throw new Error('Another application acquired the WID port. Its process was preserved.');
     await delay(options.pollIntervalMs ?? 250);
   }
-  await log.write('background_start_timeout');
+  await log?.write('background_start_timeout');
   if (managedByWindows) {
-    throw new Error('The WID Windows service did not become ready. Check its status in Windows Services.');
+    throw new Error(
+      'The WID Windows service did not become ready. Check its status in Windows Services.',
+    );
   }
   throw new Error(
     'WID did not start. Check logs/backend.jsonl and logs/client.jsonl in its data directory for startup diagnostics.',
@@ -354,7 +165,10 @@ export async function stopServer(directory: string): Promise<boolean> {
   if (state === 'unavailable') return false;
   const response = await fetch(`${url}/api/shutdown`, {
     method: 'POST',
-    headers: { 'X-WID-Client': 'wid' },
+    headers: {
+      'X-WID-Client': 'wid',
+      Authorization: `Bearer ${await new JournalKey(directory).read()}`,
+    },
     signal: AbortSignal.timeout(3000),
   });
   if (!response.ok) throw new Error('WID rejected the graceful shutdown request.');

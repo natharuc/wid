@@ -1,8 +1,9 @@
 import { ArrowUpRight, TriangleAlert } from 'lucide-react';
 import { telemetryAgents, telemetrySources } from '../src/domain/ai-telemetry-sources';
 import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
+import { badgeTone } from './labels';
 import { networkAgentHref } from './network-routes';
-import { NetworkLink } from './NetworkLink';
+import { Link } from './router';
 import type { ReportDays } from './NetworkReportTable';
 const numberFormat = new Intl.NumberFormat('en');
 
@@ -31,7 +32,7 @@ export function NetworkCallCards({
   return (
     <>
       {agents.length === 0 && (
-        <p className="rounded-box border border-base-300 bg-base-100 p-4 text-sm text-base-content/70">
+        <p className="rounded-box border border-base-content/15 bg-base-100 p-4 text-sm text-base-content/70">
           No AI agents detected.
         </p>
       )}
@@ -39,16 +40,16 @@ export function NetworkCallCards({
         <ul className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2" aria-label="AI agents">
           {ordered.map((agent) => (
             <li key={agent.id}>
-              <NetworkLink
+              <Link
                 href={networkAgentHref(agent.id, days)}
-                className="card h-full rounded-box border border-base-300 bg-base-100 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
+                className="card h-full rounded-box border border-base-content/15 bg-base-100 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none"
               >
                 <div className="card-body gap-3 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1.5">
                       <h3 className="font-semibold wrap-anywhere">{agent.label}</h3>
                       {agent.contentAlertCount !== undefined && agent.contentAlertCount > 0 && (
-                        <span className="badge badge-error badge-soft badge-sm w-fit gap-1">
+                        <span className={`badge badge-sm w-fit gap-1 ${badgeTone.danger}`}>
                           <TriangleAlert size={13} aria-hidden="true" />
                           {formatCallCount(agent.contentAlertCount)} content{' '}
                           {agent.contentAlertCount === 1 ? 'alert' : 'alerts'}
@@ -72,7 +73,7 @@ export function NetworkCallCards({
                     <CallMeasurement agent={agent} days={days} />
                   </div>
                 </div>
-              </NetworkLink>
+              </Link>
             </li>
           ))}
         </ul>

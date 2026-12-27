@@ -16,6 +16,10 @@ export function usesWindowsService() {
   return process.platform === 'win32' && existsSync(installedRuntime);
 }
 
+// The installer adds no command to PATH, so its terminal commands need the full paths.
+export const terminalCommand = (cliPath: string) =>
+  usesWindowsService() ? `& "${process.execPath}" "${cliPath}"` : 'wid';
+
 export async function runWindowsRuntime(
   executable: string,
   args: string[],

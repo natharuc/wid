@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { alertTone } from './labels';
 import { observationTime } from './NetworkSnapshots';
 import { NetworkReportTable, type ReportDays } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
@@ -61,7 +62,7 @@ export function NetworkSummary({
 
   return (
     <section className="space-y-4">
-      <div className="card bg-base-100 border border-base-300">
+      <div className="card bg-base-100 border border-base-content/15">
         <div className="card-body p-4 sm:p-6 gap-3">
           <h2 className="card-title text-base">Network summary</h2>
           <div className="flex flex-wrap items-end gap-4">
@@ -95,7 +96,7 @@ export function NetworkSummary({
             </p>
           )}
           {report.failed && (
-            <p className="alert alert-warning alert-soft text-sm" role="status">
+            <p className={`alert text-sm ${alertTone.warning}`} role="status">
               Could not refresh the network summary.
             </p>
           )}

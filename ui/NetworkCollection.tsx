@@ -1,3 +1,4 @@
+import { alertTone, badgeTone } from './labels';
 import type { NetworkCommand, NetworkStatus } from './network-api';
 import { observationTime } from './NetworkSnapshots';
 
@@ -29,7 +30,7 @@ export function NetworkCollectionStatus({ status }: { status: NetworkStatus }) {
   return (
     <span
       role="status"
-      className={`badge ${recording && !waitingForApplications ? 'badge-success badge-soft' : 'badge-outline'}`}
+      className={`badge ${recording && !waitingForApplications ? badgeTone.good : 'badge-outline'}`}
     >
       {label}
     </span>
@@ -52,7 +53,7 @@ export function NetworkCollection({
   const automatic = status.scopeMode === 'automatic';
   const applications = disabled ? status.suggestedApplications : status.applications;
   return (
-    <section className="card bg-base-100 border border-base-300">
+    <section className="card bg-base-100 border border-base-content/15">
       <div className="card-body p-4 sm:p-6 gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="card-title text-base">Collection</h3>
@@ -88,12 +89,12 @@ export function NetworkCollection({
           </div>
         </dl>
         {status.lastError && (
-          <p className="alert alert-warning alert-soft text-sm" role="status">
+          <p className={`alert text-sm ${alertTone.warning}`} role="status">
             {status.lastError}
           </p>
         )}
         {status.available && (
-          <section className="space-y-3 border-t border-base-300 pt-4">
+          <section className="space-y-3 border-t border-base-content/15 pt-4">
             <h4 className="text-sm font-medium">
               {disabled ? 'Detected applications' : 'Applications in scope'}
             </h4>

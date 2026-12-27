@@ -11,5 +11,5 @@
     "noEmit": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["src", "ui", "tests", "vite.config.ts"]
+  "include": ["src", "ui", "tests", "vite.config.ts", "vite.site.config.ts"]
 }

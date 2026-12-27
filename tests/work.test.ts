@@ -4,24 +4,22 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { openDatabase, migrate, type Database } from '../src/infrastructure/database.js';
-import { SqlWorkStore } from '../src/infrastructure/work-store.js';
+import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
 import { WorkService } from '../src/application/work-service.js';
 import { localDay, monthReport, summarize, type WorkEvent } from '../src/domain/work.js';
 
 let directory: string;
-let db: Database;
+let store: SqliteWorkStore;
 let work: WorkService;
 const identity = { agent: 'test', sessionId: 'session-one' };
 const now = () => '2026-11-25T15:00:00.000Z';
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'wid-test-'));
-  db = await openDatabase(join(directory, 'pg'));
-  await migrate(db);
-  work = new WorkService(new SqlWorkStore(db), now);
+  store = new SqliteWorkStore(join(directory, 'journal.sqlite'));
+  work = new WorkService(store, now);
 });
 after(async () => {
-  await db.close();
+  await store.close();
   await rm(directory, { recursive: true, force: true });
 });
 
@@ -270,10 +268,10 @@ test('historical offsets use São Paulo local day and invalid dates/future work 
     /past timestamp/,
   );
 });
-test('embedded PostgreSQL survives closing and reopening', async () => {
+test('the journal survives closing and reopening', async () => {
   const count = (await work.snapshot()).tasks.length;
-  await db.close();
-  db = await openDatabase(join(directory, 'pg'));
-  work = new WorkService(new SqlWorkStore(db), now);
+  await store.close();
+  store = new SqliteWorkStore(join(directory, 'journal.sqlite'));
+  work = new WorkService(store, now);
   assert.equal((await work.snapshot()).tasks.length, count);
 });

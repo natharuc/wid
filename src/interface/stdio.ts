@@ -1,5 +1,6 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { ensureServer } from '../runtime.js';
+import { ensureServer, probeService } from '../runtime.js';
+import { JournalKey } from '../infrastructure/journal-key.js';
 import { NetworkFiles } from '../infrastructure/network-files.js';
 import type { AgentId } from '../infrastructure/settings.js';
 import { makeMcp } from './mcp.js';
@@ -13,6 +14,7 @@ export async function runStdio(
   connectBackend: (directory: string) => Promise<string> = ensureServer,
 ) {
   let url = await connectBackend(directory);
+  const journalKey = new JournalKey(directory);
   let generation = 0;
   let recovery: Promise<void> | undefined;
 
@@ -29,15 +31,16 @@ export async function runStdio(
     await recovery;
   }
 
-  async function request(path: string, body?: unknown, authorization?: string, timeoutMs = 15_000) {
+  async function request(path: string, body?: unknown, networkKey?: string, timeoutMs = 15_000) {
     const serialized = body === undefined ? undefined : JSON.stringify(body);
     const send = async () => {
+      const key = networkKey ?? (await journalKey.read());
       const response = await fetch(`${url}${path}`, {
         method: serialized === undefined ? 'GET' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-WID-Client': 'wid',
-          ...(authorization ? { Authorization: authorization } : {}),
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
         },
         redirect: 'error',
         body: serialized,
@@ -51,6 +54,8 @@ export async function runStdio(
     };
     const startedAtGeneration = generation;
     try {
+      if ((await probeService(url, directory)) !== 'own')
+        throw new TypeError('WID does not answer.');
       return await send();
     } catch (error) {
       if (!isTransportFailure(error)) throw error;
@@ -63,12 +68,11 @@ export async function runStdio(
     try {
       const key = await new NetworkFiles(directory).getAccessKey();
       if (!key) return undefined;
-      const authorization = `Bearer ${key}`;
       const path = `/api/network/agent/${agent}`;
-      const access = await request(`${path}/access`, undefined, authorization, 2000);
+      const access = await request(`${path}/access`, undefined, key, 2000);
       if (access?.granted !== true) return undefined;
       return {
-        report: (kind, days) => request(`${path}/${kind}?days=${days}`, undefined, authorization),
+        report: (kind, days) => request(`${path}/${kind}?days=${days}`, undefined, key),
       };
     } catch {
       // An optional network service or key cannot disable the work journal.
@@ -81,16 +85,11 @@ export async function runStdio(
     {
       create: (input: unknown, source: Source) => request(`${workPath}/tasks`, { input, source }),
       record: (input: unknown, source: Source) => request(`${workPath}/events`, { input, source }),
-      snapshot: (context) =>
-        request(`${workPath}/snapshot${context ? `?context=${encodeURIComponent(context)}` : ''}`),
-      day: (day, context) =>
-        request(
-          `${workPath}/day/${day}${context ? `?context=${encodeURIComponent(context)}` : ''}`,
-        ),
-      month: (month, context) =>
-        request(
-          `${workPath}/month/${month}${context ? `?context=${encodeURIComponent(context)}` : ''}`,
-        ),
+      tasks: (input) => request(`${workPath}/tasks${query(input)}`),
+      task: (id, input) => request(`${workPath}/tasks/${id}${query(input)}`),
+      search: (input) => request(`${workPath}/search${query(input)}`),
+      day: (day, context) => request(`${workPath}/day/${day}${query({ context })}`),
+      month: (month, context) => request(`${workPath}/month/${month}${query({ context })}`),
       contexts: () => request(`${workPath}/contexts`),
     },
     agent,
@@ -103,6 +102,13 @@ export async function runStdio(
 }
 
 class BackendResponseError extends Error {}
+
+function query(input: Record<string, unknown>) {
+  const values = new URLSearchParams();
+  for (const [name, value] of Object.entries(input))
+    if (value !== undefined) values.set(name, String(value));
+  return values.size ? `?${values}` : '';
+}
 
 function isTransportFailure(error: unknown) {
   return (

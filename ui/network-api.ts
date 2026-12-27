@@ -1,3 +1,6 @@
+import { saveFile } from './api';
+import { currentSession, openSession, requestOptions } from './session';
+
 export interface NetworkStatus {
   available: boolean;
   state: 'disabled' | 'paused' | 'recording';
@@ -33,35 +36,16 @@ export type NetworkCommand =
   | { action: 'enable' | 'pause' | 'resume' | 'disable'; body: Record<string, never> }
   | { action: 'purge'; body: { confirm: true } };
 
-const localRequestOptions = {
-  mode: 'same-origin',
-  credentials: 'omit',
-  redirect: 'error',
-  cache: 'no-store',
-} as const;
-
-let sessionToken: string | undefined;
-let pendingSession: Promise<string> | undefined;
-
-function openNetworkSession() {
-  pendingSession ??= fetch('/api/network/session', {
-    ...localRequestOptions,
-    method: 'POST',
-    headers: { 'X-WID-Client': 'wid' },
-    signal: AbortSignal.timeout(15_000),
-  })
-    .then(async (response) => {
-      if (!response.ok) throw new Error('Could not open the local network session.');
-      const { token } = (await response.json()) as { token?: unknown };
-      if (typeof token !== 'string' || !token) throw new Error('Invalid local network session.');
-      sessionToken = token;
-      return token;
-    })
-    .finally(() => {
-      pendingSession = undefined;
-    });
-  return pendingSession;
+// Opening it also starts the collection when the service could not start it before.
+let started = false;
+async function openNetworkSession() {
+  const token = await openSession('network/session');
+  started = true;
+  return token;
 }
+export const startNetworkSession = async () => {
+  if (!started) await openNetworkSession();
+};
 
 async function networkRequest(
   path: string,
@@ -75,18 +59,18 @@ async function networkRequest(
 
   const request = (token: string) =>
     fetch(`/api/network/${path}`, {
-      ...localRequestOptions,
+      ...requestOptions,
       method,
       body: body === undefined ? undefined : JSON.stringify(body),
       headers: { ...headers, Authorization: `Bearer ${token}` },
       signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
-  const firstToken = sessionToken ?? (await openNetworkSession());
+  const firstToken = (started && currentSession()) || (await openNetworkSession());
   signal.throwIfAborted();
   let response = await request(firstToken);
   if (response.status === 401) {
     signal.throwIfAborted();
-    const currentToken = sessionToken;
+    const currentToken = currentSession();
     const replacement =
       currentToken && currentToken !== firstToken ? currentToken : await openNetworkSession();
     signal.throwIfAborted();
@@ -151,11 +135,5 @@ async function downloadNetworkReport(path: string, filename: string, signal: Abo
   const response = await networkRequest(path, signal);
   const summary: unknown = await response.json();
   if (signal.aborted) return;
-  const file = new Blob([JSON.stringify(summary, null, 2)], { type: 'application/json' });
-  const link = document.createElement('a');
-  const url = URL.createObjectURL(file);
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(new Blob([JSON.stringify(summary, null, 2)], { type: 'application/json' }), filename);
 }

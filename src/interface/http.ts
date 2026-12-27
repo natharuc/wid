@@ -3,19 +3,19 @@ import { resolve } from 'node:path';
 import { z, ZodError } from 'zod';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { WorkService } from '../application/work-service.js';
+import { contextSchema, daySchema, localDay, sourceSchema, WorkError } from '../domain/work.js';
 import {
-  contextSchema,
-  daySchema,
-  monthReport,
-  sourceSchema,
-  summarize,
-  WorkError,
-} from '../domain/work.js';
-import { agentIds, type AgentId, type SettingsStore } from '../infrastructure/settings.js';
+  agentIds,
+  promptProtectionSetting,
+  type AgentId,
+  type SettingsStore,
+} from '../infrastructure/settings.js';
 import type { AgentManager } from '../infrastructure/agents.js';
-import { makeMcp, type WorkGateway } from './mcp.js';
+import type { JournalRecovery } from '../infrastructure/journal.js';
+import { exposureReviewSchema, type AiHistory } from '../infrastructure/ai-history.js';
+import { promptProtectionAgent, type PromptProtectionAgent } from '../domain/content-alert.js';
+import { makeMcp } from './mcp.js';
 import { VERSION } from '../version.js';
-import { makeWorkDigest } from '../domain/work-digest.js';
 import {
   networkAgentGranted,
   networkAgentReport,
@@ -28,12 +28,56 @@ import {
   type AiCallTelemetryHttpOptions,
 } from './ai-call-telemetry-http.js';
 import { telemetryPath } from '../infrastructure/ai-call-telemetry-access.js';
+import { authorizationOf, openBrowserSession, type LocalAccess } from './local-access.js';
+import {
+  agentGateway,
+  recentEvents,
+  searchQuerySchema,
+  statusesOf,
+  summarizeDigest,
+  taskEventsSchema,
+  taskQuerySchema,
+} from './views.js';
+
+const securityHeaders = {
+  'Content-Security-Policy': [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join('; '),
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+};
 
 export function createApp(options: {
   work: WorkService;
   settings: SettingsStore;
   agents: AgentManager;
   webPath: string;
+  // How this installation is called in a terminal.
+  command?: string;
+  // Without it, every local program can use the service. The installed server always sets it.
+  access?: LocalAccess;
+  journalRecovery?: {
+    read: () => Promise<JournalRecovery | null>;
+    dismiss: () => Promise<void>;
+  };
+  aiHistory?: AiHistory;
+  promptChecks?: {
+    read: () => Promise<Record<PromptProtectionAgent, string | null>>;
+    record: (agent: PromptProtectionAgent) => Promise<void>;
+  };
   onShutdown?: () => void;
   instanceId?: string;
   network?: NetworkHttpOptions;
@@ -54,50 +98,49 @@ export function createApp(options: {
       return res.status(403).json({ error: 'Cross-origin requests are not allowed' });
     if (req.headers['sec-fetch-site'] === 'cross-site')
       return res.status(403).json({ error: 'Cross-site requests are not allowed' });
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    );
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+    for (const [name, value] of Object.entries(securityHeaders)) res.setHeader(name, value);
     next();
   });
   app.use('/api', (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method) && req.headers['x-wid-client'] !== 'wid')
       return res.status(403).json({ error: 'WID client header required' });
+    res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  // These two prove access on their own, with the network owner key or a telemetry key.
   if (options.network) app.use('/api/network', networkRouter(options.network));
   if (options.aiCallTelemetry)
     app.use(telemetryPath, aiCallTelemetryRouter(options.aiCallTelemetry));
+  if (options.access) {
+    app.post('/api/session', openBrowserSession(options.access));
+    const authorize = authorizationOf(options.access);
+    app.use(['/api', '/mcp'], async (req, res, next) => {
+      const caller = await authorize(req);
+      if (!caller)
+        return res.status(401).json({
+          error: /^\/(?:api\/agent|mcp)\//.test(req.originalUrl)
+            ? 'WID now requires local access. Restart this agent session to reconnect.'
+            : 'A local WID session is required.',
+        });
+      res.locals.caller = caller;
+      next();
+    });
+  }
   app.use(express.json({ limit: '128kb' }));
-  app.get('/health', (_req, res) =>
-    res.json({ service: 'wid', version: VERSION, instanceId: options.instanceId }),
-  );
-  const gateway: WorkGateway = {
-    create: (input, source) => work.create(input, source),
-    record: (input, source) => work.record(input, source),
-    snapshot: (context) => work.snapshot(context),
-    contexts: () => work.contexts(),
-    day: async (day, context) => {
-      const snapshot = await work.snapshot(context);
-      const timezone = (await settings.read()).timezone;
-      const parsedDay = daySchema.parse(day);
-      return {
-        context: context ?? null,
-        ...summarize(snapshot.events, parsedDay, timezone),
-        digest: makeWorkDigest(snapshot.tasks, snapshot.events, parsedDay, timezone),
-        taskDetails: snapshot.tasks,
-      };
-    },
-    month: async (month, context) => {
-      const snapshot = await work.snapshot(context);
-      return {
-        context: context ?? null,
-        ...monthReport(snapshot.events, month, (await settings.read()).timezone),
-        tasks: snapshot.tasks,
-      };
-    },
-  };
+  app.get('/health', async (req, res) => {
+    const challenge = req.get('x-wid-challenge');
+    const prove = options.access?.prove;
+    res.json({
+      service: 'wid',
+      version: VERSION,
+      instanceId: options.instanceId,
+      ...(prove && /^[\w-]{16,64}$/.test(challenge ?? '')
+        ? { proof: await prove(challenge!) }
+        : {}),
+    });
+  });
+  const timezone = async () => (await settings.read()).timezone;
+  const gateway = agentGateway(work, timezone);
   const enabled = async (agent: string) => {
     if (!agentIds.includes(agent as AgentId) || !(await settings.read()).agents[agent as AgentId])
       throw new WorkError('Agent is disabled in WID.', 403);
@@ -136,30 +179,151 @@ export function createApp(options: {
     await transport.handleRequest(req, res, req.body);
   });
   const queryContext = (req: express.Request) => contextSchema.optional().parse(req.query.context);
+  app.get('/api/status', async (_req, res) => {
+    const zone = await timezone();
+    res.json({
+      version: VERSION,
+      command: options.command ?? 'wid',
+      revision: await work.revision(),
+      timezone: zone,
+      today: localDay(new Date().toISOString(), zone),
+      recovery: (await options.journalRecovery?.read()) ?? null,
+    });
+  });
+  app.delete('/api/recovery', async (_req, res) => {
+    await options.journalRecovery?.dismiss();
+    res.status(204).end();
+  });
   app.get('/api/contexts', async (_req, res) => res.json(await work.contexts()));
-  app.get('/api/snapshot', async (req, res) => res.json(await work.snapshot(queryContext(req))));
-  app.get('/api/tasks/:id', async (req, res) =>
+  app.get('/api/overview', async (req, res) => {
+    const days = z.coerce.number().int().min(1).max(31).default(14).parse(req.query.days);
+    const overview = await work.overview(days, queryContext(req));
+    res.json({ ...overview, digests: overview.digests.map(summarizeDigest) });
+  });
+  app.get('/api/tasks', async (req, res) => {
+    const { query, context, status, limit, offset } = taskQuerySchema.parse(req.query);
     res.json(
-      await work.detail(
-        z.string().uuid().parse(req.params.id),
-        (await settings.read()).timezone,
-        queryContext(req),
+      await work.listTasks(
+        { context, statuses: statusesOf(status), ...(query ? { text: query } : {}) },
+        { limit, offset },
       ),
-    ),
+    );
+  });
+  app.get('/api/tasks/:id', async (req, res) => {
+    const detail = await work.detail(
+      z.uuid().parse(req.params.id),
+      await timezone(),
+      queryContext(req),
+    );
+    const sessions = detail.events.flatMap(({ source }) => source.sessionId ?? []);
+    res.json({
+      ...detail,
+      conversations: (await options.aiHistory?.conversations(sessions)) ?? [],
+      digest: detail.digest.map(summarizeDigest),
+      records: detail.events.length,
+      ...recentEvents(detail.events, taskEventsSchema.parse(req.query)),
+    });
+  });
+  app.get('/api/events/:id', async (req, res) =>
+    res.json(await work.event(z.uuid().parse(req.params.id))),
   );
-  app.get('/api/day/:day', async (req, res) =>
-    res.json(await gateway.day(req.params.day, queryContext(req))),
-  );
-  app.get('/api/month/:month', async (req, res) =>
-    res.json(await gateway.month(req.params.month, queryContext(req))),
-  );
+  app.get('/api/search', async (req, res) => {
+    const { query, context, agent, from, to, limit, offset } = searchQuerySchema.parse(req.query);
+    res.json(
+      await work.search(query, { context, agent, firstDay: from, lastDay: to }, { limit, offset }),
+    );
+  });
+  app.get('/api/day/:day', async (req, res) => {
+    const report = await work.day(daySchema.parse(req.params.day), queryContext(req));
+    res.json({ ...report, digest: summarizeDigest(report.digest) });
+  });
+  app.get('/api/month/:month', async (req, res) => {
+    const { tasks, ...report } = await work.month(req.params.month, queryContext(req));
+    res.json({ ...report, tasks: tasks.length });
+  });
+  if (options.aiHistory) {
+    const history = options.aiHistory;
+    app.get('/api/usage', async (req, res) => {
+      const days = z.coerce.number().int().min(1).max(366).default(14).parse(req.query.days);
+      history.refresh();
+      const [status, report] = await Promise.all([
+        history.status(),
+        history.usage(days, await timezone()),
+      ]);
+      const conversations = report.conversations.slice(0, 25);
+      const tasks = await work.sessionTasks(conversations.map(({ session }) => session));
+      res.json({
+        status,
+        ...report,
+        conversations: conversations.map((conversation) => ({
+          ...conversation,
+          tasks: tasks.get(conversation.session) ?? [],
+        })),
+      });
+    });
+    // Only the person decides that conversations are read. A program with the key cannot.
+    app.post('/api/usage/settings', async (req, res) => {
+      if (res.locals.caller === 'program')
+        return res.status(403).json({ error: 'Change this in the WID dashboard.' });
+      const change = z
+        .discriminatedUnion('enabled', [
+          z.strictObject({ enabled: z.literal(true), consent: z.literal(true) }),
+          z.strictObject({ enabled: z.literal(false), erase: z.boolean().default(false) }),
+        ])
+        .parse(req.body);
+      await settings.update((current) => ({ ...current, aiHistory: change.enabled }));
+      if (change.enabled) void history.read();
+      else if (change.erase) await history.erase();
+      res.json(await history.status());
+    });
+    app.get('/api/exposures', async (_req, res) => {
+      history.refresh();
+      const [status, exposures] = await Promise.all([history.status(), history.exposures()]);
+      const tasks = await work.sessionTasks(
+        exposures.flatMap(({ conversations }) => conversations.map(({ session }) => session)),
+      );
+      res.json({
+        status,
+        exposures: exposures.map((exposure) => ({
+          ...exposure,
+          conversations: exposure.conversations.map((conversation) => ({
+            ...conversation,
+            tasks: tasks.get(conversation.session) ?? [],
+          })),
+        })),
+      });
+    });
+    app.post('/api/exposures/review', async (req, res) => {
+      await history.review(exposureReviewSchema.parse(req.body));
+      res.status(204).end();
+    });
+  }
+  if (options.promptChecks) {
+    const checks = options.promptChecks;
+    app.get('/api/prompt-checks', async (_req, res) => {
+      const [checkedAt, current] = await Promise.all([checks.read(), settings.read()]);
+      res.json(
+        Object.fromEntries(
+          promptProtectionAgent.options.map((agent) => [
+            agent,
+            { mode: current[promptProtectionSetting[agent]], checkedAt: checkedAt[agent] },
+          ]),
+        ),
+      );
+    });
+    // Prompt checks work without the journal, so this comes before the rule for agents turned off.
+    app.post('/api/agent/:agent/prompt-check', async (req, res) => {
+      await checks.record(promptProtectionAgent.parse(req.params.agent));
+      res.status(204).end();
+    });
+  }
   app.get('/api/export', async (req, res) => {
     const context = queryContext(req);
     res.setHeader('Content-Disposition', 'attachment; filename="wid-export.json"');
     res.json({
       format: 'wid/v1',
       exportedAt: new Date().toISOString(),
-      timezone: (await settings.read()).timezone,
+      timezone: await timezone(),
       context: context ?? null,
       ...(await work.snapshot(context)),
     });
@@ -180,7 +344,15 @@ export function createApp(options: {
       .parse(req.body);
     res.json(await settings.update((current) => ({ ...current, ...input })));
   });
-  app.get('/api/agents', async (_req, res) => res.json(await agents.list()));
+  app.get('/api/agents', async (_req, res) => {
+    const [clients, lastRecords] = await Promise.all([agents.list(), work.lastRecords()]);
+    res.json(
+      clients.map((client) => ({
+        ...client,
+        lastRecordAt: lastRecords.get(client.id) ?? null,
+      })),
+    );
+  });
   app.put('/api/agents/:agent', async (req, res) => {
     const id = z.enum(agentIds).parse(req.params.agent);
     const input = z.object({ enabled: z.boolean() }).parse(req.body);
@@ -196,9 +368,15 @@ export function createApp(options: {
     await enabled(String(req.params.agent));
     next();
   });
-  app.get('/api/agent/:agent/contexts', async (_req, res) => res.json(await work.contexts()));
-  app.get('/api/agent/:agent/snapshot', async (req, res) =>
-    res.json(await work.snapshot(queryContext(req))),
+  app.get('/api/agent/:agent/contexts', async (_req, res) => res.json(await gateway.contexts()));
+  app.get('/api/agent/:agent/tasks', async (req, res) =>
+    res.json(await gateway.tasks(taskQuerySchema.parse(req.query))),
+  );
+  app.get('/api/agent/:agent/tasks/:id', async (req, res) =>
+    res.json(await gateway.task(req.params.id, taskEventsSchema.parse(req.query))),
+  );
+  app.get('/api/agent/:agent/search', async (req, res) =>
+    res.json(await gateway.search(searchQuerySchema.parse(req.query))),
   );
   app.get('/api/agent/:agent/day/:day', async (req, res) =>
     res.json(await gateway.day(req.params.day, queryContext(req))),
@@ -208,7 +386,7 @@ export function createApp(options: {
   );
   app.post('/api/agent/:agent/tasks', async (req, res) =>
     res.json(
-      await work.create(
+      await gateway.create(
         req.body.input,
         sourceSchema.parse({ ...req.body.source, agent: req.params.agent }),
       ),
@@ -216,13 +394,15 @@ export function createApp(options: {
   );
   app.post('/api/agent/:agent/events', async (req, res) =>
     res.json(
-      await work.record(
+      await gateway.record(
         req.body.input,
         sourceSchema.parse({ ...req.body.source, agent: req.params.agent }),
       ),
     ),
   );
   app.post('/api/shutdown', (_req, res) => {
+    if (res.locals.caller === 'browser')
+      return res.status(403).json({ error: 'Stop WID with the wid stop command.' });
     res.json({ stopped: true });
     setTimeout(() => options.onShutdown?.(), 50);
   });
@@ -231,6 +411,10 @@ export function createApp(options: {
     [
       '/tasks',
       '/month',
+      '/journal',
+      '/search',
+      '/usage',
+      '/security',
       '/agents',
       '/settings',
       '/network',
@@ -240,7 +424,16 @@ export function createApp(options: {
     ],
     (_req, res) => res.sendFile('index.html', { root: resolve(options.webPath) }),
   );
-  app.use(express.static(resolve(options.webPath)));
+  // File names in /assets change with their content, so a browser may keep them.
+  app.use(
+    express.static(resolve(options.webPath), {
+      setHeaders: (res, path) =>
+        res.setHeader(
+          'Cache-Control',
+          /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache',
+        ),
+    }),
+  );
   app.use(
     (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       if (error instanceof ZodError)
@@ -252,6 +445,13 @@ export function createApp(options: {
       if (error instanceof WorkError)
         return res.status(error.status).json({ error: error.message });
       if (error instanceof SyntaxError) return res.status(400).json({ error: 'Invalid JSON.' });
+      if ((error as { type?: unknown } | null)?.type === 'entity.too.large')
+        return res
+          .status(413)
+          .json({
+            error:
+              'This request is too large. Send less than 128 KB, for example a shorter summary.',
+          });
       // Never expose SQL, connection strings, local configuration contents or submitted data.
       console.error('WID operation failed:', error instanceof Error ? error.name : 'UnknownError');
       res

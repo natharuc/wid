@@ -10,8 +10,9 @@ import { CallMeasurement, CallTotal, formatCallCount } from './NetworkCallCards'
 import { NetworkAlertFeed } from './NetworkAlertFeed';
 import { NetworkEvidenceCoverage } from './NetworkEvidenceCoverage';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import { alertTone, textTone } from './labels';
 import { networkPageHref } from './network-routes';
-import { NetworkLink } from './NetworkLink';
+import { Link } from './router';
 import { useNetworkReport } from './useNetworkReport';
 
 export function NetworkCallAgentView({
@@ -35,11 +36,11 @@ export function NetworkCallAgentView({
   }, [agentId]);
   return (
     <section className="space-y-4" aria-labelledby="network-call-agent-heading">
-      <NetworkLink href={networkPageHref('overview', days)} className="btn btn-ghost btn-sm -ml-2">
+      <Link href={networkPageHref('overview', days)} className="btn btn-ghost btn-sm -ml-2">
         <ArrowLeft size={16} aria-hidden="true" />
         All AI agents
-      </NetworkLink>
-      <div className="card rounded-box border border-base-300 bg-base-100">
+      </Link>
+      <div className="card rounded-box border border-base-content/15 bg-base-100">
         <div className="card-body gap-3 p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-2">
@@ -74,7 +75,7 @@ export function NetworkCallAgentView({
             </p>
           )}
           {report.failed && (
-            <div className="alert alert-warning alert-soft">
+            <div className={`alert ${alertTone.warning}`}>
               <p role="status">Agent details are unavailable for this window.</p>
               <button type="button" className="btn btn-outline btn-sm" onClick={report.refresh}>
                 Retry agent details
@@ -131,7 +132,7 @@ function AgentNetworkIndicators({ agent }: { agent: CallAgentSummary }) {
         <dt className="text-base-content/70">Open connection notices</dt>
         <dd className="flex items-center gap-1 font-medium tabular-nums">
           {agent.openRisks > 0 && (
-            <TriangleAlert size={15} aria-hidden="true" className="text-warning" />
+            <TriangleAlert size={15} aria-hidden="true" className={textTone.warning} />
           )}
           {formatCallCount(agent.openRisks)}
         </dd>

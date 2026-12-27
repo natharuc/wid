@@ -4,7 +4,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { makeWorkDigest, type WorkDigest } from '../src/domain/work-digest.js';
 import type { Task, WorkEvent } from '../src/domain/work.js';
-import { WorkDigestView } from '../ui/WorkDigestView.js';
+import { summarizeDigest } from '../src/interface/views.js';
+import { DayRecords } from '../ui/DayRecords.js';
 import { WorkContextProvider } from '../ui/WorkContext.js';
 
 const day = '2026-12-03';
@@ -70,7 +71,7 @@ function recentRequestFixture() {
   return { request, events, digest: makeWorkDigest([...older, request], events, day, timezone) };
 }
 
-function markup(digest: WorkDigest, events: WorkEvent[]) {
+function markup(digest: WorkDigest) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'window', {
@@ -84,7 +85,11 @@ function markup(digest: WorkDigest, events: WorkEvent[]) {
   try {
     return renderToStaticMarkup(
       createElement(WorkContextProvider, {
-        children: createElement(WorkDigestView, { digest, events, timezone }),
+        children: createElement(DayRecords, {
+          digest: summarizeDigest(digest),
+          timezone,
+          collapse: true,
+        }),
       }),
     );
   } finally {
@@ -198,24 +203,23 @@ test('each task shows the three most recently recorded facts rather than input o
 });
 
 test('the rendered home summary places a new request in the first five cards with one shared expansion', () => {
-  const { digest, events } = recentRequestFixture();
-  const html = markup(digest, events);
+  const { digest } = recentRequestFixture();
+  const html = markup(digest);
   const expansion = html.indexOf('View more tasks');
   assert.ok(expansion > 0);
   assert.equal((html.slice(0, expansion).match(/<article\b/g) ?? []).length, 5);
   assert.equal((html.match(/<article\b/g) ?? []).length, 7);
   assert.equal((html.match(/View more tasks/g) ?? []).length, 1);
   assert.ok(html.indexOf('Latest request') < html.indexOf('Task 6'));
-  assert.match(html, /Recent tasks/);
   assert.match(html, /Planned/);
-  assert.doesNotMatch(html, /No tasks recorded|No results or progress recorded/);
+  assert.match(html, /href="\/task\/[^"]+\?context=Synthetic\+QA"/);
 });
 
 test('a home summary with only an intention has a task card without a false empty state', () => {
   const target = task(1, { status: 'planned' });
   const events = [planned(1, target, instant(10))];
-  const html = markup(makeWorkDigest([target], events, day, timezone), events);
+  const html = markup(makeWorkDigest([target], events, day, timezone));
   assert.equal((html.match(/<article\b/g) ?? []).length, 1);
   assert.match(html, /Planned/);
-  assert.doesNotMatch(html, /No tasks recorded|No results or progress recorded|View more tasks/);
+  assert.doesNotMatch(html, /View more tasks/);
 });

@@ -7,6 +7,7 @@ import {
   type PromptProtectionAgent,
 } from '../domain/content-alert.js';
 import { detectSelectedContent, localProtectionInputLimit } from '../domain/local-protection.js';
+import { JournalKey } from '../infrastructure/journal-key.js';
 import { NetworkFiles } from '../infrastructure/network-files.js';
 import { promptProtectionSetting, SettingsStore } from '../infrastructure/settings.js';
 import { probeService } from '../runtime.js';
@@ -53,16 +54,24 @@ export function inspectAgentPrompt(
           decision: 'block',
           reason: 'WID found a possible credential or private key. Remove it before sending.',
         }
-      : { systemMessage: `WID found possible sensitive content: ${names}. See Network alerts.` },
+      : {
+          systemMessage: `WID found possible sensitive content: ${names}. See Alerts on the Security page of WID.`,
+        },
   };
 }
 
-async function publishAlert(directory: string, port: number, evidence: ContentAlertEvidence) {
+// The service keeps what a check found. A file written here could stay inside the app that runs
+// the agent, where the service cannot see it.
+async function publish(
+  directory: string,
+  port: number,
+  path: string,
+  key: string | undefined,
+  body: unknown,
+) {
   const url = `http://127.0.0.1:${port}`;
-  if ((await probeService(url, directory)) !== 'own') return false;
-  const key = await new NetworkFiles(directory).getAccessKey();
-  if (!key) return false;
-  const response = await fetch(`${url}/api/network/content-alerts`, {
+  if (!key || (await probeService(url, directory)) !== 'own') return false;
+  const response = await fetch(url + path, {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(1200),
@@ -71,7 +80,7 @@ async function publishAlert(directory: string, port: number, evidence: ContentAl
       'Content-Type': 'application/json',
       'X-WID-Client': 'wid',
     },
-    body: JSON.stringify(evidence),
+    body: JSON.stringify(body),
   });
   return response.status === 204;
 }
@@ -90,18 +99,32 @@ export async function runPromptProtectionHook(agent: PromptProtectionAgent, dire
         'WID could not check this prompt because the hook input was invalid or too large.',
     };
   }
-  return checkPrompt(agent, directory, input, settings.port, mode);
+  const [output] = await Promise.all([
+    checkPrompt(agent, directory, input, settings.port, mode),
+    reportCheck(agent, directory, settings.port),
+  ]);
+  return output;
 }
 
-export async function checkMcpPrompt(agent: PromptProtectionAgent, directory: string, prompt: string) {
+// Agents skip a hook silently when its connection is down, so the Security page shows the last
+// check that really ran.
+const reportCheck = (agent: PromptProtectionAgent, directory: string, port: number) =>
+  new JournalKey(directory)
+    .read()
+    .then((key) => publish(directory, port, `/api/agent/${agent}/prompt-check`, key, {}))
+    .catch(() => false);
+
+export async function checkMcpPrompt(
+  agent: PromptProtectionAgent,
+  directory: string,
+  prompt: string,
+) {
   const settings = await new SettingsStore(directory).read();
-  return checkPrompt(
-    agent,
-    directory,
-    { hook_event_name: 'UserPromptSubmit', prompt },
-    settings.port,
-    settings[promptProtectionSetting[agent]],
-  );
+  const mode = settings[promptProtectionSetting[agent]];
+  // The prompt does not wait for this.
+  if (mode !== 'off') void reportCheck(agent, directory, settings.port);
+  const input = { hook_event_name: 'UserPromptSubmit', prompt };
+  return checkPrompt(agent, directory, input, settings.port, mode);
 }
 
 async function checkPrompt(
@@ -113,9 +136,10 @@ async function checkPrompt(
 ) {
   const result = inspectAgentPrompt(agent, input, mode);
   if (!result.evidence) return result.output ?? {};
-  const persisted = await publishAlert(directory, port, result.evidence).catch(
-    () => false,
-  );
+  const persisted = await new NetworkFiles(directory)
+    .getAccessKey()
+    .then((key) => publish(directory, port, '/api/network/content-alerts', key, result.evidence))
+    .catch(() => false);
   if (persisted || 'decision' in result.output) return result.output;
   return {
     ...result.output,

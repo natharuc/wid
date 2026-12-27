@@ -1,3 +1,5 @@
+import { credentialShapes, isPlaceholder } from './credential-shapes.js';
+
 export interface LocalProtectionFinding {
   category:
     | 'private_key'
@@ -19,6 +21,7 @@ export interface LocalProtectionFinding {
 }
 
 type ContentRule = Omit<LocalProtectionFinding, 'count'> & {
+  label?: string;
   candidates: RegExp;
   accepts?: (candidate: string) => boolean;
 };
@@ -75,12 +78,15 @@ const contentRules: readonly ContentRule[] = [
   {
     category: 'private_key',
     ruleId: 'private-key-header-v1',
+    label: 'Private key',
     confidence: 'high',
-    candidates: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/g,
+    candidates:
+      /-----BEGIN (?:(?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----/g,
   },
   {
     category: 'credential',
     ruleId: 'database-url-password-v1',
+    label: 'Password inside a database URL',
     confidence: 'high',
     candidates:
       /\b(?:postgres(?:ql)?|mysql|mariadb|mssql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:/@?#<>"']{0,128}:[^\s/@?#<>"']{1,256}@[a-z0-9\[]/gi,
@@ -88,25 +94,36 @@ const contentRules: readonly ContentRule[] = [
   {
     category: 'credential',
     ruleId: 'github-token-shape-v1',
+    label: 'GitHub token',
     confidence: 'high',
     candidates: /(?<!\w)(?:gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{40,192})(?!\w)/g,
   },
   {
     category: 'credential',
     ruleId: 'google-api-key-shape-v1',
+    label: 'Google API key',
     confidence: 'high',
     candidates: /(?<![\w-])AIza[a-zA-Z0-9_-]{35}(?![\w-])/g,
   },
+  ...credentialShapes.map((shape): ContentRule => ({
+    category: 'credential',
+    confidence: 'high',
+    accepts: (candidate) => !isPlaceholder(candidate),
+    ...shape,
+  })),
   {
     category: 'credential',
     ruleId: 'authorization-bearer-v1',
+    label: 'Bearer token',
     confidence: 'high',
+    accepts: (candidate) => !isPlaceholder(candidate),
     candidates:
       /(?<=\bauthorization[\t ]{0,4}:[\t ]{0,4}bearer[\t ]{1,4})[a-z0-9_.~+/=-]{12,512}(?![a-z0-9_.~+/=-])/gi,
   },
   {
     category: 'credential',
     ruleId: 'assigned-secret-v1',
+    label: 'Labelled password or secret',
     confidence: 'medium',
     candidates:
       /(?<=\b(?:password|senha|api[_ -]?key|client[_ -]?secret|aws_secret_access_key)[\t ]{0,4}[:=][\t ]{0,4}["']?)[a-z0-9!@#$%^&*_.~+/=-]{8,256}(?![a-z0-9!@#$%^&*_.~+/=-])/gi,
@@ -116,6 +133,7 @@ const contentRules: readonly ContentRule[] = [
   {
     category: 'credential',
     ruleId: 'labelled-one-time-code-v1',
+    label: 'One-time code',
     confidence: 'medium',
     candidates:
       /(?<=\b(?:otp|2fa code|verification code|código de verificação)[\t ]{0,4}[:=][\t ]{0,4})\d{6,8}(?!\d)/gi,
@@ -205,7 +223,62 @@ export const localProtectionInputLimit = 64 * 1024;
 
 export function describeContentRule(ruleId: string) {
   const rule = contentRules.find((candidate) => candidate.ruleId === ruleId);
-  if (rule) return { ruleId: rule.ruleId, category: rule.category, confidence: rule.confidence };
+  if (rule)
+    return {
+      ruleId: rule.ruleId,
+      category: rule.category,
+      confidence: rule.confidence,
+      ...(rule.label ? { ruleLabel: rule.label } : {}),
+    };
+}
+export const contentRuleCount = contentRules.length;
+
+const credentialRules = contentRules.filter(
+  ({ category, confidence }) =>
+    confidence === 'high' && (category === 'credential' || category === 'private_key'),
+);
+
+const personalRules = contentRules.filter(
+  ({ ruleId }) => ruleId === 'br-cpf-checksum-v1' || ruleId === 'payment-card-luhn-v1',
+);
+const historyRules = [
+  ...credentialRules.map((rule) => ({ ...rule, personal: false })),
+  // Unformatted digit runs are mostly identifiers in tool output, so they are left out here.
+  ...personalRules.map((rule) => ({
+    ...rule,
+    personal: true,
+    accepts: (candidate: string) => /[ .-]/.test(candidate) && rule.accepts!(candidate),
+  })),
+];
+
+export interface SensitiveMatch {
+  ruleId: string;
+  personal: boolean;
+  value: string;
+  index: number;
+}
+
+// The caller must reduce each value to a keyed fingerprint or a count, and never keep it.
+export function credentialMatches(text: string): SensitiveMatch[] {
+  return historyRules.flatMap(({ ruleId, personal, candidates, accepts }) =>
+    [...text.matchAll(candidates)]
+      .filter(([value]) => !accepts || accepts(value))
+      .map((match) => ({ ruleId, personal, value: match[0], index: match.index })),
+  );
+}
+
+// A quick test for text that cannot contain anything credentialMatches would report.
+export const mayContainSensitive = (text: string) => sensitiveHint.test(text);
+const sensitiveHint =
+  /PRIVATE KEY|:\/\/[^\s/@"<>]{0,300}:[^\s/@"<>]{1,300}@|gh[pousr]_\w{30}|github_pat_|AIza[\w-]{30}|sk-[\w-]{30}|gsk_\w{40}|xai-\w{40}|pplx-\w{40}|r8_\w{30}|hf_\w{30}|A(?:KI|SI)A[A-Z2-7]{16}|(?:AccountKey|SharedAccessKey)=|[?&;]sig=|\dQ~|AZDO|(?:password|pwd) ?=|xox[abeoprs]-|xapp-\d|hooks\.slack\.com|\.[\w-]{6}\.[\w-]{27}|discord(?:app)?\.com\/api\/webhooks|\d:AA[\w-]{33}|[sr]k_live_|whsec_|APP_USR-|gl(?:pat|dt|ft|rt|ptt|cbt|oas|agent|soat)-|npm_\w{36}|pypi-Ag|GOCSPX-|ya29\.|1\/\/0[\w-]{40}|do[opr]_v1_|sbp_|sb_secret_|lin_api_|ntn_|figd_|SG\.[\w-]{22}\.|AGE-SECRET-KEY|eyJ[\w-]{10,2000}\.eyJ|bearer[ \t]|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}/i;
+
+// Names of the recognized credential types in a text. The values never leave this function.
+export function detectCredentials(text: string): string[] {
+  return credentialRules
+    .filter(({ candidates, accepts }) =>
+      [...text.matchAll(candidates)].some(([candidate]) => !accepts || accepts(candidate)),
+    )
+    .map(({ label, ruleId }) => label ?? ruleId);
 }
 
 export function checkSelectedText(text: string): LocalProtectionFinding[] {

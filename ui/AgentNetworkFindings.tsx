@@ -3,9 +3,10 @@ import type { NetworkFinding } from '../src/domain/network-risk';
 import { formatCallCount } from './NetworkCallCards';
 import { NetworkReportTable, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
+import { badgeTone } from './labels';
 import { networkFindingCopy } from './network-finding-copy';
 import { networkPageHref } from './network-routes';
-import { NetworkLink } from './NetworkLink';
+import { Link } from './router';
 
 type FindingRule = NetworkFinding['ruleId'];
 
@@ -28,7 +29,7 @@ export function AgentNetworkFindings({
   const openFindings = findings.filter(({ status }) => status === 'open');
   return (
     <section
-      className="card min-w-0 border border-base-300 bg-base-100"
+      className="card min-w-0 border border-base-content/15 bg-base-100"
       aria-labelledby="agent-network-alerts"
     >
       <div className="card-body gap-4 p-4 sm:p-6">
@@ -37,15 +38,15 @@ export function AgentNetworkFindings({
             Connection notices
           </h3>
           {openFindings.length > 0 && (
-            <NetworkLink href={networkPageHref('alerts', days)} className="link link-hover text-sm">
+            <Link href={networkPageHref('alerts', days)} className="link link-hover text-sm">
               Review notices
-            </NetworkLink>
+            </Link>
           )}
         </div>
         {openFindings.length === 0 ? (
           <p className="text-sm text-base-content/70">No open connection notices in this period.</p>
         ) : (
-          <ul className="divide-y divide-base-300 border-t border-base-300">
+          <ul className="divide-y divide-base-content/15 border-t border-base-content/15">
             {findingOrder.map((rule) => {
               const group = openFindings.filter(({ ruleId }) => ruleId === rule);
               return (
@@ -82,7 +83,7 @@ function FindingGroup({
           {findings.length === 1 ? 'observation' : 'observations'}
         </span>
         <span
-          className={`badge badge-sm capitalize ${severity === 'medium' ? 'badge-soft badge-warning' : 'badge-outline'}`}
+          className={`badge badge-sm capitalize ${severity === 'medium' ? badgeTone.warning : 'badge-outline'}`}
         >
           {severity} severity
         </span>
@@ -93,14 +94,14 @@ function FindingGroup({
         {hasPolicyAction && (
           <>
             {' '}
-            <NetworkLink href={networkPageHref('policy')} className="link link-hover">
+            <Link href={networkPageHref('policy')} className="link link-hover">
               Open network policy
-            </NetworkLink>
+            </Link>
           </>
         )}
       </p>
       <details className="group">
-        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
           <ChevronDown
             size={15}
             aria-hidden="true"

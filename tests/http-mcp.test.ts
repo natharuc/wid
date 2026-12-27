@@ -7,16 +7,15 @@ import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { openDatabase, migrate } from '../src/infrastructure/database.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
-import { SqlWorkStore } from '../src/infrastructure/work-store.js';
+import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
 import { WorkService } from '../src/application/work-service.js';
 import { createApp } from '../src/interface/http.js';
 
 test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost protection', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wid-http-test-'));
-  const db = await openDatabase(join(directory, 'pg'));
+  const store = new SqliteWorkStore(join(directory, 'journal.sqlite'));
   const webPath = join(directory, '.installed', 'web');
   await mkdir(join(webPath, 'agents'), { recursive: true });
   await writeFile(join(webPath, 'index.html'), '<!doctype html><title>WID test shell</title>');
@@ -24,11 +23,10 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     join(webPath, 'agents', 'copilot.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg"/>',
   );
-  await migrate(db);
   const settings = new SettingsStore(directory);
   await settings.update((current) => ({ ...current, agents: { ...current.agents, codex: true } }));
   const app = createApp({
-    work: new WorkService(new SqlWorkStore(db), () => '2026-11-25T15:00:00Z'),
+    work: new WorkService(store, () => '2026-11-25T15:00:00Z'),
     settings,
     agents: new AgentManager(settings, '/wid/cli.js', directory),
     webPath,
@@ -67,7 +65,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
       403,
     );
     assert.equal(
-      (await fetch(`${url}/api/snapshot`, { headers: { Origin: 'https://evil.example' } })).status,
+      (await fetch(`${url}/api/tasks`, { headers: { Origin: 'https://evil.example' } })).status,
       403,
     );
     const badHost = await new Promise<number | undefined>((done, reject) => {
@@ -81,7 +79,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     assert.equal(badHost, 403);
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp/codex`)));
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 7);
+    assert.equal(tools.tools.length, 9);
     const createTool = tools.tools.find((tool) => tool.name === 'wid_create_task')!;
     const contextInput = (
       createTool.inputSchema.properties as Record<string, { type?: string; enum?: unknown }>
@@ -132,7 +130,8 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     );
     assert.equal(daily.tasks, 1);
     assert.equal(daily.humanMinutes, 90);
-    assert.equal(daily.taskDetails[0].title, 'MCP test');
+    assert.equal(daily.work[0].title, 'MCP test');
+    assert.equal(daily.work[0].minutes.humanMinutes, 90);
     const exported = (await (await fetch(`${url}/api/export`)).json()) as {
       events: unknown[];
       format: string;
@@ -187,12 +186,24 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
       }),
     );
     assert.equal(oldScope.totals.humanMinutes, 0);
+    const listed = decode(
+      await client.callTool({
+        name: 'wid_list_tasks',
+        arguments: { context: 'Research / Café', limit: 1 },
+      }),
+    );
+    assert.equal(listed.total, 2);
+    assert.equal(listed.tasks.length, 1);
+    assert.equal(listed.nextOffset, 1);
     const viaStdioApi = (await (
-      await fetch(
-        `${url}/api/agent/codex/snapshot?context=${encodeURIComponent('Research / Café')}`,
-      )
+      await fetch(`${url}/api/agent/codex/tasks?context=${encodeURIComponent('Research / Café')}`)
     ).json()) as { tasks: unknown[] };
     assert.equal(viaStdioApi.tasks.length, 2);
+    const near = decode(
+      await client.callTool({ name: 'wid_list_tasks', arguments: { query: 'mcp dashboard' } }),
+    );
+    assert.equal(near.tasks[0].id, created.task.id);
+    assert.match(near.note, /No task has every term/);
     const filteredExport = (await (await fetch(`${url}/api/export?context=OUTROS`)).json()) as {
       tasks: unknown[];
       events: unknown[];
@@ -213,8 +224,25 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     const detail = (await (await fetch(`${url}/api/tasks/${created.task.id}`)).json()) as {
       task: { references: unknown[] };
       events: { taskId: string }[];
+      records: number;
+      next: number | null;
       totals: { humanMinutes: number };
     };
+    assert.equal(detail.records, 5);
+    const firstPage = (await (
+      await fetch(`${url}/api/tasks/${created.task.id}?events=2`)
+    ).json()) as { events: { kind: string }[]; next: number };
+    assert.deepEqual(
+      firstPage.events.map((event) => event.kind),
+      ['references_added', 'context_changed'],
+    );
+    const nextPage = (await (
+      await fetch(`${url}/api/tasks/${created.task.id}?events=2&before=${firstPage.next}`)
+    ).json()) as { events: { kind: string }[]; next: number };
+    assert.deepEqual(
+      nextPage.events.map((event) => event.kind),
+      ['effort', 'effort'],
+    );
     assert.equal(detail.task.references.length, 2);
     const scopedDetail = await fetch(
       `${url}/api/tasks/${created.task.id}?context=${encodeURIComponent('research / cafe')}`,
@@ -234,7 +262,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     const networkPage = await fetch(`${url}/network`);
     assert.equal(networkPage.status, 200);
     assert.match(await networkPage.text(), /WID test shell/);
-    const agentsPage = await fetch(`${url}/agents?context=MAG`, { redirect: 'manual' });
+    const agentsPage = await fetch(`${url}/agents?context=Research`, { redirect: 'manual' });
     assert.equal(agentsPage.status, 200);
     assert.equal((await fetch(`${url}/agents/copilot.svg`)).status, 200);
     assert.equal((await fetch(`${url}/assets/missing.js`)).status, 404);
@@ -266,7 +294,6 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     );
     assert.equal(history.task.status, 'completed');
     assert.equal(history.event.kind, 'historical_note');
-    assert.equal(history.event.references[0].label, 'Source');
     assert.equal(
       decode(await client.callTool({ name: 'wid_record_event', arguments: historyInput })).event.id,
       history.event.id,
@@ -292,11 +319,14 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     );
     assert.equal(historicMonth.totals.humanMinutes, 90);
     const historyDetail = (await (await fetch(`${url}/api/tasks/${created.task.id}`)).json()) as {
-      events: { kind: string }[];
+      events: { kind: string; references?: { label: string }[] }[];
       task: { status: string };
     };
     assert.equal(historyDetail.task.status, 'completed');
-    assert.ok(historyDetail.events.some((event) => event.kind === 'historical_note'));
+    assert.equal(
+      historyDetail.events.find((event) => event.kind === 'historical_note')?.references?.[0].label,
+      'Source',
+    );
     assert.ok(recordProperties.kind.enum?.includes('work_recorded'));
     assert.ok(recordTool.inputSchema.properties?.work);
     const observed = {
@@ -329,7 +359,20 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     assert.equal(workResult.isError, undefined);
     const registered = decode(workResult);
     assert.equal(registered.task.status, 'completed');
-    assert.equal(registered.event.work.actor, 'agent');
+    const stored = decode(
+      await client.callTool({
+        name: 'wid_get_task',
+        arguments: { taskId: created.task.id, events: 1 },
+      }),
+    );
+    assert.equal(stored.events[0].id, registered.event.id);
+    assert.equal(stored.events[0].work.actor, 'agent');
+    assert.equal(stored.events[0].work.evidence[0].id, 'observation:test-result:1');
+    const searched = (await (await fetch(`${url}/api/search?query=receipts`)).json()) as {
+      matches: { eventId: string; excerpt: { text: string; match: boolean }[] }[];
+    };
+    assert.equal(searched.matches[0].eventId, registered.event.id);
+    assert.ok(searched.matches[0].excerpt.some((part) => part.match && part.text === 'receipts'));
     const digestDay = decode(
       await client.callTool({
         name: 'wid_report_day',
@@ -338,8 +381,8 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     );
     assert.equal(digestDay.humanTimeRecorded, false);
     assert.equal(digestDay.humanMinutes, 0);
-    assert.equal(digestDay.digest.items[0].facts[0].summary, observed.work.summary);
-    assert.equal(digestDay.digest.items[0].evidenceCount, 1);
+    assert.equal(digestDay.work[0].facts[0].summary, observed.work.summary);
+    assert.deepEqual(digestDay.work[0].facts[0].evidenceIds, ['observation:test-result:1']);
     const detailWithDigest = (await (
       await fetch(
         `${url}/api/tasks/${created.task.id}?context=${encodeURIComponent('Research / Café')}`,
@@ -376,7 +419,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
       ...current,
       agents: { ...current.agents, codex: false },
     }));
-    assert.equal((await fetch(`${url}/api/agent/codex/snapshot`)).status, 403);
+    assert.equal((await fetch(`${url}/api/agent/codex/tasks`)).status, 403);
     assert.equal(
       (
         await fetch(`${url}/mcp/codex`, {
@@ -403,7 +446,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     await new Promise<void>((done, reject) =>
       server.close((error) => (error ? reject(error) : done())),
     );
-    await db.close();
+    await store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

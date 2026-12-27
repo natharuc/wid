@@ -4,7 +4,7 @@ export const networkFindingCopy = {
   'approval-review': {
     label: 'App policy needs review',
     description: 'WID saw network activity while the app’s local policy was set to Review.',
-    review: 'Check the app’s rule in Data Protection. Repeat alerts can refer to the same rule.',
+    review: 'Check the app’s rule in Policy. Repeat alerts can refer to the same rule.',
   },
   'new-public-destination': {
     label: 'First-seen internet destination',

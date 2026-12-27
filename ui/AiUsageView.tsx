@@ -6,6 +6,8 @@ import { taskPath } from './navigation';
 import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
 import { observationTime } from './NetworkSnapshots';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import { alertTone, textTone } from './labels';
+import { Link } from './router';
 import { useNetworkReport } from './useNetworkReport';
 import { useNetworkWrite } from './useNetworkWrite';
 
@@ -47,22 +49,22 @@ export function AiUsageView({
 
   return (
     <section className="space-y-4" aria-labelledby="ai-usage-heading">
-      <div className="card bg-base-100 border border-base-300">
+      <div className="card bg-base-100 border border-base-content/15">
         <div className="card-body p-4 sm:p-6 gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="card-title text-lg" id="ai-usage-heading">
-              AI usage
+              AI services
             </h2>
             <NetworkReportWindow value={days} onChange={onDaysChange} />
           </div>
           {report.loading && (
             <p className="text-sm" role="status">
-              Loading AI usage…
+              Loading AI services…
             </p>
           )}
           {report.failed && (
-            <p className="alert alert-warning alert-soft text-sm" role="status">
-              Could not refresh AI usage.
+            <p className={`alert text-sm ${alertTone.warning}`} role="status">
+              Could not refresh AI services.
             </p>
           )}
         </div>
@@ -84,7 +86,7 @@ function AiMetricsRetention({ refresh }: { refresh: () => void }) {
     }
   }
   return (
-    <section className="card bg-base-100 border border-base-300">
+    <section className="card bg-base-100 border border-base-content/15">
       <div className="card-body p-4 sm:p-6 gap-3">
         <h3 className="card-title text-base">Imported metrics retention</h3>
         <p className="text-sm text-base-content/70">
@@ -95,7 +97,7 @@ function AiMetricsRetention({ refresh }: { refresh: () => void }) {
           <code className="font-mono text-base-content">wid ai import --consent</code>.
         </p>
         {update.error && (
-          <p className="alert alert-error alert-soft text-sm" role="alert">
+          <p className={`alert text-sm ${alertTone.danger}`} role="alert">
             {update.error}
           </p>
         )}
@@ -112,7 +114,7 @@ function AiMetricsRetention({ refresh }: { refresh: () => void }) {
           <div className="card-actions">
             <button
               type="button"
-              className="btn btn-ghost text-error"
+              className={`btn btn-ghost ${textTone.danger}`}
               onClick={() => setConfirming(true)}
             >
               Purge imported metrics
@@ -157,7 +159,7 @@ function AiUsageTables({ report, timezone }: { report: AiUsageReport; timezone: 
               label: 'Evidence',
               cell: (row) => (
                 <details className="min-w-28">
-                  <summary className="cursor-pointer">{row.confidence} confidence</summary>
+                  <summary className="cursor-pointer py-1">{row.confidence} confidence</summary>
                   <p>{row.reason}</p>
                   <p className="text-xs text-base-content/70">
                     {row.ruleId} · {row.category}
@@ -225,9 +227,9 @@ function UsageMetricsTable({
                 label: 'Task',
                 cell: (row: StoredUsageRecord) =>
                   row.taskId ? (
-                    <a className="link" href={`${taskPath(row.taskId)}?context=`}>
+                    <Link className="link" href={`${taskPath(row.taskId)}?context=`}>
                       Open task
-                    </a>
+                    </Link>
                   ) : (
                     'Unassigned'
                   ),

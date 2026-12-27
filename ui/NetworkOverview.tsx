@@ -1,4 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
+import { alertTone } from './labels';
 import { NetworkCallCards } from './NetworkCallCards';
 import { NetworkAlertFeed } from './NetworkAlertFeed';
 import type { CallAgentSummary } from '../src/domain/ai-call-dashboard';
@@ -13,7 +14,7 @@ import type { AiUsageAlert } from '../src/domain/ai-usage-alert';
 import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkPageHref } from './network-routes';
-import { NetworkLink } from './NetworkLink';
+import { Link } from './router';
 import { useNetworkReport } from './useNetworkReport';
 
 interface NetworkOverviewMetrics {
@@ -80,7 +81,7 @@ export function NetworkOverview({
         </p>
       )}
       {report.failed && (
-        <div className="alert alert-warning alert-soft">
+        <div className={`alert ${alertTone.warning}`}>
           <p role="status">Could not refresh AI usage and alerts.</p>
           <button className="btn btn-outline btn-sm" type="button" onClick={report.refresh}>
             Retry
@@ -96,8 +97,10 @@ export function NetworkOverview({
             <div className="min-w-0 xl:col-span-5">
               <NetworkAlertFeed evidence={data} days={days} timezone={timezone} overview />
               {data.promptModes && (
-                <details className="mt-3 rounded-box border border-base-300 bg-base-100 p-3 text-sm">
-                  <summary className="cursor-pointer font-medium">Prompt check coverage</summary>
+                <details className="mt-3 rounded-box border border-base-content/15 bg-base-100 p-3 text-sm">
+                  <summary className="cursor-pointer py-1 font-medium">
+                    Prompt check coverage
+                  </summary>
                   <div className="mt-3">
                     <PromptCoverage modes={data.promptModes} />
                   </div>
@@ -110,9 +113,9 @@ export function NetworkOverview({
               <h3 id="network-overview-heading" className="text-base font-semibold">
                 Connection coverage
               </h3>
-              <NetworkLink className="btn btn-ghost btn-sm" href={networkPageHref('traffic', days)}>
+              <Link className="btn btn-ghost btn-sm" href={networkPageHref('traffic', days)}>
                 View machine traffic <ArrowUpRight size={16} aria-hidden="true" />
-              </NetworkLink>
+              </Link>
             </div>
             <OverviewIndicators metrics={data.metrics} timezone={timezone} />
           </section>
@@ -146,7 +149,7 @@ function OverviewIndicators({
           href={networkPageHref('alerts', metrics.days)}
         />
       </dl>
-      <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-3">
+      <div className="rounded-box border border-base-content/15 bg-base-100 p-4 space-y-3">
         <dl className="flex flex-wrap gap-x-6 gap-y-3 text-sm">
           <OverviewDetail label="Observed applications" value={metrics.observedApplications} />
           <OverviewDetail label="Observed remote IPs" value={metrics.observedDestinations} />
@@ -192,13 +195,13 @@ function OverviewMetric({
   emptyValue?: string;
 }) {
   return (
-    <div className="stat min-w-0 rounded-box bg-base-100 border border-base-300 p-4">
+    <div className="stat min-w-0 rounded-box bg-base-100 border border-base-content/15 p-4">
       <dt className="stat-title text-base-content/70 whitespace-normal text-sm">
         {href ? (
-          <NetworkLink href={href} className="link link-hover inline-flex items-center gap-1">
+          <Link href={href} className="link link-hover inline-flex items-center gap-1 py-1">
             {label}
             <ArrowUpRight size={14} aria-hidden="true" />
-          </NetworkLink>
+          </Link>
         ) : (
           label
         )}

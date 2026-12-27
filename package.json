@@ -1,6 +1,6 @@
 {
   "name": "@natharuc/wid",
-  "version": "0.11.5",
+  "version": "0.12.0",
   "description": "What I did? Local work journal and MCP server for coding agents.",
   "type": "module",
   "bin": {
@@ -9,7 +9,7 @@
   "files": [
     "bin",
     "dist",
-    "brand/01-logo/svg",
+    "brand/05-check/logo",
     "docs/network-snapshots.md",
     "native/windows-etw/README.md",
     "README.md",
@@ -20,7 +20,8 @@
   },
   "scripts": {
     "dev": "npm run build && node bin/wid.mjs start",
-    "build": "tsc -p tsconfig.server.json && vite build",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.server.json && vite build",
+    "build:site": "vite build --config vite.site.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "start": "node bin/wid.mjs start",

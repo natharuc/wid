@@ -5,6 +5,7 @@ import type {
   MachineTrafficAdapter,
   MachineTrafficInterval,
 } from '../src/domain/machine-network-traffic';
+import { alertTone } from './labels';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 
@@ -64,7 +65,7 @@ export function NetworkTrafficView({
       </div>
       {traffic.loading && <p role="status">Loading traffic measurements…</p>}
       {traffic.failed && (
-        <div className="alert alert-warning alert-soft">
+        <div className={`alert ${alertTone.warning}`}>
           <p role="status">Could not refresh traffic measurements.</p>
           <button className="btn btn-outline btn-sm" type="button" onClick={traffic.refresh}>
             Retry traffic report
@@ -89,7 +90,7 @@ export function NetworkTrafficReport({
   const adapter = adapters.find(({ id }) => id === adapterId) ?? adapters[0];
   if (!adapter) {
     return (
-      <div className="card bg-base-100 border border-base-300">
+      <div className="card bg-base-100 border border-base-content/15">
         <div className="card-body p-4 sm:p-6">
           <p className="font-medium">No adapter readings in this window.</p>
           <p className="text-sm text-base-content/70">
@@ -111,7 +112,7 @@ export function NetworkTrafficReport({
   return (
     <>
       <section
-        className="card bg-base-100 border border-base-300"
+        className="card bg-base-100 border border-base-content/15"
         aria-labelledby="traffic-adapter-heading"
       >
         <div className="card-body gap-3 p-4 sm:p-6">
@@ -208,7 +209,7 @@ function TrafficMetric({
       (isDownload ? interval.downloadBitsPerSecond : interval.uploadBitsPerSecond) === peak,
   );
   return (
-    <div className="stat min-w-0 rounded-box border border-base-300 bg-base-200/55 p-4">
+    <div className="stat min-w-0 rounded-box border border-base-content/15 bg-base-200/55 p-4">
       <dt className="stat-title flex items-center gap-2 text-base-content/70">
         <Icon
           size={16}

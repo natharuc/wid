@@ -8,6 +8,7 @@ import {
   describeRedactedMatch,
   promptProtectionAgentLabels,
 } from '../src/domain/content-alert';
+import { badgeTone, textTone } from './labels';
 import type { ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { useNetworkReport } from './useNetworkReport';
@@ -18,9 +19,9 @@ interface ContentAlertReport {
 }
 
 const severityBadge = {
-  Critical: 'badge-error',
-  High: 'badge-warning',
-  Medium: 'badge-info',
+  Critical: badgeTone.danger,
+  High: badgeTone.warning,
+  Medium: badgeTone.info,
 };
 
 export function ContentAlerts({
@@ -42,10 +43,10 @@ export function ContentAlerts({
     }),
   ).length;
   return (
-    <section className="card border border-base-300 bg-base-100" aria-label="Content alerts">
+    <section className="card border border-base-content/15 bg-base-100" aria-label="Content alerts">
       <div className="card-body gap-3 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="card-title">Sensitive content</h3>
+          <h2 className="card-title">Sensitive content</h2>
         </div>
         {report.loading && (
           <p role="status" className="text-sm">
@@ -53,7 +54,7 @@ export function ContentAlerts({
           </p>
         )}
         {report.failed && (
-          <p role="status" className="text-sm text-warning">
+          <p role="status" className={`text-sm ${textTone.warning}`}>
             Could not refresh content alerts.
           </p>
         )}
@@ -67,7 +68,7 @@ export function ContentAlerts({
               <div>
                 <dt className="text-sm text-base-content/70">High or critical</dt>
                 <dd
-                  className={`text-xl font-semibold tabular-nums ${priorityCount ? 'text-error' : ''}`}
+                  className={`text-xl font-semibold tabular-nums ${priorityCount ? textTone.danger : ''}`}
                 >
                   {priorityCount}
                 </dd>
@@ -82,7 +83,7 @@ export function ContentAlerts({
           </>
         )}
         {alerts.length > 0 && (
-          <ul className="divide-y divide-base-300">
+          <ul className="divide-y divide-base-content/15">
             {alerts.map((alert) => (
               <li key={alert.id} className="space-y-2 py-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -101,9 +102,7 @@ export function ContentAlerts({
                       ? [
                           <li key={details.ruleId} className="space-y-1 text-sm">
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                              <span
-                                className={`badge badge-soft badge-sm ${severityBadge[details.severity]}`}
-                              >
+                              <span className={`badge badge-sm ${severityBadge[details.severity]}`}>
                                 {details.severity}
                               </span>
                               <span className="font-medium">
@@ -115,7 +114,7 @@ export function ContentAlerts({
                                 {details.count} {details.count === 1 ? 'match' : 'matches'}
                               </span>
                             </div>
-                            <blockquote className="rounded border border-base-300 bg-base-200/40 px-3 py-2 font-mono break-words">
+                            <blockquote className="rounded border border-base-content/15 bg-base-200/40 px-3 py-2 font-mono break-words">
                               <span className="sr-only">Redacted message preview </span>
                               {describeRedactedMatch(details)}
                             </blockquote>
@@ -146,7 +145,7 @@ export function PromptCoverage({
   return (
     <ul
       aria-label="Prompt check coverage"
-      className="flex flex-wrap gap-x-6 gap-y-2 border-y border-base-300 py-3 text-sm"
+      className="flex flex-wrap gap-x-6 gap-y-2 border-y border-base-content/15 py-3 text-sm"
     >
       {clients.map((client) => (
         <li key={client} className="flex flex-wrap items-baseline gap-1.5">

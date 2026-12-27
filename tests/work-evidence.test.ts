@@ -1,8 +1,10 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { openDatabase, migrate } from '../src/infrastructure/database.js';
-import { SqlWorkStore } from '../src/infrastructure/work-store.js';
+import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
 import { WorkService } from '../src/application/work-service.js';
 import { summarize } from '../src/domain/work.js';
 import { structuredWorkSchema, type StructuredWork } from '../src/domain/work-evidence.js';
@@ -31,10 +33,13 @@ function fact(overrides: Partial<StructuredWork> = {}): StructuredWork {
 }
 
 async function fixture(t: TestContext) {
-  const db = await openDatabase('memory://');
-  t.after(() => db.close());
-  await migrate(db);
-  const work = new WorkService(new SqlWorkStore(db), () => now);
+  const directory = await mkdtemp(join(tmpdir(), 'wid-evidence-'));
+  const store = new SqliteWorkStore(join(directory, 'journal.sqlite'));
+  t.after(async () => {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const work = new WorkService(store, () => now);
   const { task } = await work.create(
     {
       title: 'Review receipts',

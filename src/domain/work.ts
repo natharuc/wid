@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { localDay } from './time.js';
+import { localDay, monthDays } from './time.js';
 import { calendarDaySchema, structuredWorkSchema, type StructuredWork } from './work-evidence.js';
 import { eventDay, effectiveFactEvents } from './work-digest.js';
 export { localDay } from './time.js';
@@ -258,12 +258,38 @@ export function nextStatus(current: Status, kind: WorkEvent['kind']): Status {
     )[kind] ?? current
   );
 }
-export function summarize(events: WorkEvent[], day: string, timezone: string) {
+type EffortCategory = NonNullable<WorkEvent['effort']>['category'];
+type EffortMinutes = Record<EffortCategory, number>;
+const noMinutes = (): EffortMinutes => ({
+  human_measured: 0,
+  human_estimated: 0,
+  agent_run: 0,
+  wait: 0,
+});
+const isHumanEffort = (event: WorkEvent) =>
+  event.effort?.category === 'human_measured' || event.effort?.category === 'human_estimated';
+
+// Every day is grouped in one pass, so a month costs the same as a single day.
+export function summarizeDays(events: WorkEvent[], days: readonly string[], timezone: string) {
   const replaced = new Set(
     events.flatMap((event) => (event.correctsEventId ? [event.correctsEventId] : [])),
   );
-  const daily = effectiveFactEvents(events).filter((event) => eventDay(event, timezone) === day);
-  const minutes = { human_measured: 0, human_estimated: 0, agent_run: 0, wait: 0 };
+  const byDay = new Map<string, WorkEvent[]>(days.map((day) => [day, []]));
+  for (const event of effectiveFactEvents(events))
+    byDay.get(eventDay(event, timezone))?.push(event);
+  return days.map((day) => summarizeDay(byDay.get(day)!, replaced, day, timezone));
+}
+
+export function summarize(events: WorkEvent[], day: string, timezone: string) {
+  return summarizeDays(events, [day], timezone)[0];
+}
+
+function summarizeDay(
+  daily: WorkEvent[],
+  replaced: ReadonlySet<string>,
+  day: string,
+  timezone: string,
+) {
   const latest = new Map<string, WorkEvent>();
   for (const event of daily)
     if (!replaced.has(event.id) && event.effort) {
@@ -271,17 +297,13 @@ export function summarize(events: WorkEvent[], day: string, timezone: string) {
       const prior = latest.get(key);
       if (!prior || event.recordedAt >= prior.recordedAt) latest.set(key, event);
     }
-  const taskMinutes = new Map<string, typeof minutes>();
+  const taskMinutes = new Map<string, EffortMinutes>();
   for (const event of latest.values()) {
-    const values = taskMinutes.get(event.taskId) ?? {
-      human_measured: 0,
-      human_estimated: 0,
-      agent_run: 0,
-      wait: 0,
-    };
+    const values = taskMinutes.get(event.taskId) ?? noMinutes();
     values[event.effort!.category] = event.effort!.minutes;
     taskMinutes.set(event.taskId, values);
   }
+  const minutes = noMinutes();
   for (const values of taskMinutes.values()) {
     minutes.human_measured += values.human_measured;
     // Each estimate is a cumulative task/day total. Measured time is included, never added twice.
@@ -296,10 +318,7 @@ export function summarize(events: WorkEvent[], day: string, timezone: string) {
     tasks: new Set(daily.map((event) => event.taskId)).size,
     minutes,
     humanMinutes: minutes.human_measured + minutes.human_estimated,
-    humanTimeRecorded: [...latest.values()].some(
-      (event) =>
-        event.effort?.category === 'human_measured' || event.effort?.category === 'human_estimated',
-    ),
+    humanTimeRecorded: [...latest.values()].some(isHumanEffort),
     taskMinutes: Object.fromEntries(
       [...taskMinutes].map(([id, value]) => [
         id,
@@ -309,17 +328,19 @@ export function summarize(events: WorkEvent[], day: string, timezone: string) {
     coverage: daily.length ? 'partial' : 'unknown',
   };
 }
+export type DaySummary = ReturnType<typeof summarizeDay>;
+
+export const monthSchema = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM for the month.');
 export function monthReport(
   events: WorkEvent[],
   month: string,
   timezone: string,
   today = localDay(new Date().toISOString(), timezone),
 ) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new WorkError('Use YYYY-MM for the month.');
-  const [year, index] = month.split('-').map(Number);
-  const days = Array.from({ length: new Date(Date.UTC(year, index, 0)).getUTCDate() }, (_, i) =>
-    summarize(events, `${month}-${String(i + 1).padStart(2, '0')}`, timezone),
-  );
+  if (!monthSchema.safeParse(month).success) throw new WorkError('Use YYYY-MM for the month.');
+  const days = summarizeDays(events, monthDays(month), timezone);
   const totals = totalDays(days);
   return {
     month,
@@ -335,7 +356,7 @@ export function monthReport(
     coverage: 'partial',
   };
 }
-export function totalDays(days: ReturnType<typeof summarize>[]) {
+export function totalDays(days: readonly DaySummary[]) {
   return days.reduce(
     (sum, day) => ({
       humanMinutes: sum.humanMinutes + day.humanMinutes,

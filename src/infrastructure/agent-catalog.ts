@@ -3,9 +3,12 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentId } from './settings.js';
 
-export const agentCatalog: Record<AgentId, { name: string; description: string }> = {
-  codex: { name: 'Codex', description: 'App and CLI' },
-  claude: { name: 'Claude Code', description: 'Terminal and extensions' },
+export const agentCatalog: Record<
+  AgentId,
+  { name: string; description: string; globalRules?: boolean }
+> = {
+  codex: { name: 'Codex', description: 'App and CLI', globalRules: true },
+  claude: { name: 'Claude Code', description: 'Terminal and extensions', globalRules: true },
   cursor: { name: 'Cursor', description: 'Editor' },
   copilot: { name: 'GitHub Copilot', description: 'CLI and VS Code Copilot harness' },
   gemini: { name: 'Gemini CLI', description: 'Terminal' },

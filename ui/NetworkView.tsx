@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Settings2 } from 'lucide-react';
+import { MonitorX, Settings2 } from 'lucide-react';
 import { localDay, reportWindow } from '../src/domain/time';
-import { api, type Settings } from './api';
 import { AiUsageView } from './AiUsageView';
-import { DataProtectionView } from './DataProtectionView';
-import { NetworkCallAgentView } from './NetworkCallAgentView';
-import { NetworkCollectionStatus } from './NetworkCollection';
-import { NetworkLink, NetworkNavigationProvider } from './NetworkLink';
-import { NetworkOverview } from './NetworkOverview';
-import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import { useService } from './live';
+import { LocalProtectionCheck } from './LocalProtectionCheck';
+import { startNetworkSession } from './network-api';
 import {
   legacyNetworkHref,
   networkAgentHref,
@@ -17,117 +13,125 @@ import {
   type NetworkRoute,
   type NetworkScreen,
 } from './network-routes';
+import { NetworkAlerts } from './NetworkAlerts';
+import { NetworkCallAgentView } from './NetworkCallAgentView';
+import { NetworkCollectionStatus } from './NetworkCollection';
+import { NetworkOverview } from './NetworkOverview';
+import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
 import { NetworkSettingsDialog } from './NetworkSettingsDialog';
 import { NetworkSnapshots } from './NetworkSnapshots';
 import { NetworkSummary } from './NetworkSummary';
 import { NetworkTrafficView } from './NetworkTrafficView';
-import { Shell } from './Shell';
+import { pagePaths } from './navigation';
+import { Empty, Loading, Panel, Problem } from './parts';
+import { ProtectionRules } from './ProtectionRules';
+import { Link, useNavigate, usePlace } from './router';
+import { SecurityHeader } from './SecurityHeader';
+import { RequestError } from './session';
 import { useNetworkSession } from './useNetworkSession';
 
 const views = [
   { page: 'overview', title: 'Overview' },
-  { page: 'alerts', title: 'Alerts' },
-  { page: 'usage', title: 'AI Usage' },
+  { page: 'usage', title: 'AI services' },
   { page: 'connections', title: 'Connections' },
   { page: 'traffic', title: 'Traffic' },
-  { page: 'protection', title: 'Data Protection' },
+  { page: 'policy', title: 'Policy' },
 ] as const satisfies readonly { page: NetworkScreen; title: string }[];
 
-function currentRoute(): NetworkRoute {
-  const legacy = legacyNetworkHref(window.location);
-  const url = legacy ? new URL(legacy, window.location.origin) : window.location;
-  return readNetworkRoute(url.pathname, url.search);
+export function NetworkPage() {
+  const place = usePlace();
+  const navigate = useNavigate();
+  const route = readNetworkRoute(place.pathname, place.search);
+  // Earlier versions had other addresses for some of these pages.
+  useEffect(() => {
+    const moved =
+      legacyNetworkHref(window.location) ??
+      (route.page === 'protection' ? pagePaths.security : undefined);
+    if (moved) navigate(moved, { replace: true });
+  }, [route.page, navigate]);
+  const access = useNetworkAccess();
+  if (route.page === 'protection') return null;
+  const changeDays = (days: ReportDays) =>
+    navigate(
+      route.page === 'agent'
+        ? networkAgentHref(route.agentId, days)
+        : networkPageHref(route.page, days),
+      { replace: true },
+    );
+  const current = route.page === 'alerts' ? 'alerts' : route.page === 'check' ? 'check' : 'network';
+  return (
+    <>
+      <SecurityHeader current={current} />
+      {access.state === 'opening' && <Loading />}
+      {access.state === 'failed' && (
+        <Problem message={access.message} retry={() => window.location.reload()} />
+      )}
+      {access.state === 'unavailable' && (
+        <Panel>
+          <Empty icon={MonitorX} title="Available only on Windows">
+            WID observes connections and checks texts in this page only on Windows.
+          </Empty>
+        </Panel>
+      )}
+      {access.state === 'open' && <NetworkWorkspace route={route} onDaysChange={changeDays} />}
+    </>
+  );
 }
 
-export function NetworkPage() {
-  const [timezone, setTimezone] = useState('America/Sao_Paulo');
-  const [route, setRoute] = useState(currentRoute);
+type Access = { state: 'opening' | 'open' | 'unavailable' } | { state: 'failed'; message: string };
+function useNetworkAccess(): Access {
+  const [access, setAccess] = useState<Access>({ state: 'opening' });
   useEffect(() => {
     let mounted = true;
-    void api<Settings>('settings')
-      .then((settings) => {
-        if (mounted) setTimezone(settings.timezone);
-      })
-      .catch(() => {});
+    startNetworkSession().then(
+      () => mounted && setAccess({ state: 'open' }),
+      (error: Error) =>
+        mounted &&
+        setAccess(
+          error instanceof RequestError && [404, 501].includes(error.status)
+            ? { state: 'unavailable' }
+            : { state: 'failed', message: error.message },
+        ),
+    );
     return () => {
       mounted = false;
     };
   }, []);
-  useEffect(() => {
-    function restoreRoute() {
-      const legacy = legacyNetworkHref(window.location);
-      if (legacy) window.history.replaceState(window.history.state, '', legacy);
-      setRoute(currentRoute());
-    }
-    restoreRoute();
-    window.addEventListener('popstate', restoreRoute);
-    return () => window.removeEventListener('popstate', restoreRoute);
-  }, []);
-
-  function navigate(href: string) {
-    if (href === `${window.location.pathname}${window.location.search}${window.location.hash}`)
-      return;
-    window.history.pushState(null, '', href);
-    setRoute(currentRoute());
-    window.scrollTo(0, 0);
-  }
-
-  function changeDays(days: ReportDays) {
-    const href =
-      route.page === 'agent'
-        ? networkAgentHref(route.agentId, days)
-        : networkPageHref(route.page, days);
-    window.history.replaceState(window.history.state, '', href);
-    setRoute({ ...route, days });
-  }
-
-  return (
-    <NetworkNavigationProvider navigate={navigate}>
-      <Shell page="network" timezone={timezone}>
-        <NetworkWorkspace route={route} timezone={timezone} onDaysChange={changeDays} />
-      </Shell>
-    </NetworkNavigationProvider>
-  );
+  return access;
 }
 
 function NetworkWorkspace({
   route,
-  timezone,
   onDaysChange,
 }: {
   route: NetworkRoute;
-  timezone: string;
   onDaysChange: (days: ReportDays) => void;
 }) {
+  const { timezone } = useService();
   const { page, days } = route;
-  const protectionPage =
-    page === 'protection' || page === 'alerts' || page === 'policy' || page === 'check'
-      ? page
-      : undefined;
-  const selectedTab =
-    page === 'alerts'
-      ? 'alerts'
-      : protectionPage
-        ? 'protection'
-        : page === 'agent'
-          ? 'overview'
-          : page;
+  if (page === 'alerts')
+    return <NetworkAlerts timezone={timezone} days={days} onDaysChange={onDaysChange} />;
+  if (page === 'check')
+    return (
+      <div className="max-w-3xl">
+        <LocalProtectionCheck />
+      </div>
+    );
+  const selected = page === 'agent' ? 'overview' : page;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <nav className="tabs tabs-box" aria-label="Network workspace">
-          {views.map(({ page: tab, title }) => (
-            <NetworkLink
-              key={tab}
-              className={`tab ${tab === selectedTab ? 'tab-active' : ''}`}
-              href={networkPageHref(tab, days)}
-              aria-current={tab === page ? 'page' : undefined}
-            >
-              {title}
-            </NetworkLink>
-          ))}
-        </nav>
-      </div>
+      <nav className="flex gap-1 overflow-x-auto [scrollbar-width:none]" aria-label="Network">
+        {views.map((view) => (
+          <Link
+            key={view.page}
+            className={`btn btn-sm shrink-0 font-normal ${view.page === selected ? 'btn-neutral' : 'btn-ghost'}`}
+            href={networkPageHref(view.page, days)}
+            aria-current={view.page === page ? 'page' : undefined}
+          >
+            {view.title}
+          </Link>
+        ))}
+      </nav>
       {page === 'overview' && (
         <NetworkDashboard timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
@@ -148,14 +152,7 @@ function NetworkWorkspace({
       {page === 'connections' && (
         <NetworkConnections timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
-      {protectionPage && (
-        <DataProtectionView
-          page={protectionPage}
-          timezone={timezone}
-          days={days}
-          onDaysChange={onDaysChange}
-        />
-      )}
+      {page === 'policy' && <ProtectionRules />}
     </div>
   );
 }
@@ -180,7 +177,7 @@ function NetworkDashboard({
         </div>
         <button
           type="button"
-          className="btn btn-outline btn-sm"
+          className="btn btn-sm bg-base-100"
           aria-haspopup="dialog"
           disabled={!session.status}
           onClick={() => setSettingsOpen(true)}
@@ -189,22 +186,9 @@ function NetworkDashboard({
           Network settings
         </button>
       </div>
-      {!settingsOpen && session.notice && (
-        <p className="alert alert-error alert-soft text-sm" role="alert">
-          {session.notice}
-        </p>
-      )}
+      {!settingsOpen && session.notice && <Problem message={session.notice} />}
       {session.refreshError && (
-        <div className="alert alert-warning alert-soft text-sm">
-          <p role="status">{session.refreshError}</p>
-          <button
-            type="button"
-            onClick={() => void session.refresh()}
-            className="btn btn-outline btn-sm"
-          >
-            Retry collection status
-          </button>
-        </div>
+        <Problem message={session.refreshError} retry={() => void session.refresh()} />
       )}
       <NetworkOverview
         days={days}
@@ -247,11 +231,7 @@ function NetworkConnections({
         <NetworkReportWindow value={days} onChange={onDaysChange} />
       </div>
       <NetworkSummary days={days} applications={session.status?.applications ?? []} />
-      {session.refreshError && (
-        <p role="status" className="alert alert-warning alert-soft">
-          {session.refreshError}
-        </p>
-      )}
+      {session.refreshError && <Problem message={session.refreshError} />}
       {(!session.refreshError || snapshots.length > 0) && (
         <NetworkSnapshots snapshots={snapshots} timezone={timezone} loading={session.loading} />
       )}

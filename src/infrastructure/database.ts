@@ -1,5 +1,3 @@
-import { PGlite } from '@electric-sql/pglite';
-import pg from 'pg';
 export interface Queryable {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
 }
@@ -8,7 +6,9 @@ export interface Database extends Queryable {
   close(): Promise<void>;
 }
 export async function openDatabase(directory: string, url?: string): Promise<Database> {
+  // Both engines are optional and heavy, so neither is loaded for the SQLite journal.
   if (!url) {
+    const { PGlite } = await import('@electric-sql/pglite');
     const db = new PGlite(directory);
     await db.waitReady;
     return {
@@ -18,6 +18,7 @@ export async function openDatabase(directory: string, url?: string): Promise<Dat
       close: () => db.close(),
     };
   }
+  const { default: pg } = await import('pg');
   const pool = new pg.Pool({ connectionString: url, max: 4, connectionTimeoutMillis: 5000 });
   return {
     query: async (sql, params) => {

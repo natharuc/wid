@@ -15,8 +15,12 @@ import { agentCatalog, agentPaths, exists, hasCopilotExtension } from './agent-c
 import { editServerConfig } from './json-agent-config.js';
 import { usesWindowsService } from './windows-runtime.js';
 
-const tomlMarker = /\n?# wid:begin\r?\n[\s\S]*?# wid:end\r?\n?/g;
-const ruleMarker = /\n?<!-- wid:begin -->\r?\n[\s\S]*?<!-- wid:end -->\r?\n?/g;
+const tomlMarker = /(?:\r?\n)?# wid:begin\r?\n[\s\S]*?# wid:end\r?\n?/g;
+const ruleMarker = /(?:\r?\n)?<!-- wid:begin -->\r?\n[\s\S]*?<!-- wid:end -->\r?\n?/g;
+// The added block takes the line endings that the file already uses.
+const appendBlock = (original: string, clean: string, block: string) =>
+  clean.trimEnd() + `\n\n${block}\n`.replaceAll('\n', original.includes('\r\n') ? '\r\n' : '\n');
+
 export class AgentManager {
   constructor(
     private readonly settings: SettingsStore,
@@ -87,7 +91,11 @@ export class AgentManager {
           );
         } else {
           updated = enabled
-            ? `${clean.trimEnd()}\n\n# wid:begin\n[mcp_servers.wid]\ncommand = ${JSON.stringify(entry.command)}\nargs = ${JSON.stringify(entry.args)}\n# wid:end\n`
+            ? appendBlock(
+                original,
+                clean,
+                `# wid:begin\n[mcp_servers.wid]\ncommand = ${JSON.stringify(entry.command)}\nargs = ${JSON.stringify(entry.args)}\n# wid:end`,
+              )
             : clean;
         }
         parse(updated);
@@ -112,7 +120,7 @@ export class AgentManager {
         changes.push({
           path: paths.rules,
           before,
-          after: enabled ? `${clean.trimEnd()}\n\n${ruleBlock}\n` : clean,
+          after: enabled ? appendBlock(before, clean, ruleBlock) : clean,
         });
       }
       await this.applyChanges(changes.filter((change) => change.before !== change.after));

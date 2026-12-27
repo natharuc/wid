@@ -1,7 +1,7 @@
 {
   "name": "WID — What I Did",
   "short_name": "WID",
-  "description": "Local task and human work journal.",
+  "description": "Work journal and AI usage on this computer.",
   "lang": "en",
   "start_url": "/",
   "scope": "/",

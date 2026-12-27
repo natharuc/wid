@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { describeContentRule, type LocalProtectionFinding } from './local-protection.js';
+import {
+  contentRuleCount,
+  describeContentRule,
+  type LocalProtectionFinding,
+} from './local-protection.js';
 
 export const contentProtectionMode = z.enum(['off', 'alert', 'block-critical']);
 export type ContentProtectionMode = z.infer<typeof contentProtectionMode>;
@@ -39,7 +43,7 @@ export const contentAlertEvidence = z.strictObject({
   matches: z
     .array(matchedRule)
     .min(1)
-    .max(24)
+    .max(contentRuleCount)
     .refine((matches) => new Set(matches.map(({ ruleId }) => ruleId)).size === matches.length, {
       message: 'Each detection rule may appear only once.',
     }),

@@ -28,6 +28,7 @@ import {
   type NetworkMcpKind,
 } from './network-mcp.js';
 import { checkSelectedText, localProtectionInputLimit } from '../domain/local-protection.js';
+import { openBrowserSession } from './local-access.js';
 import type { NetworkBrowserSessions } from './network-browser-sessions.js';
 import {
   contentAlertEvidence,
@@ -85,23 +86,10 @@ export function networkRouter(options: NetworkHttpOptions) {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  router.post('/session', async (req, res) => {
-    const authority = req.get('host') ?? '';
-    if (req.get('origin') !== `http://${authority}` || req.get('sec-fetch-site') !== 'same-origin')
-      return res.status(403).json({ error: 'Open Network in the local WID dashboard.' });
-    if (!browserSessions)
-      return res.status(501).json({ error: 'Automatic network access requires Windows.' });
-    const session = await browserSessions.open(req.socket, authority);
-    if (session.state === 'denied')
-      return res
-        .status(403)
-        .json({ error: 'Open Network from a browser running in your Windows session.' });
-    if (session.state === 'busy')
-      return res.status(503).json({ error: 'Network access is busy. Try again shortly.' });
-    await options.initializeNetwork?.();
-    if (req.socket.destroyed) return;
-    res.json({ token: session.token });
-  });
+  router.post(
+    '/session',
+    openBrowserSession({ browserSessions, initialize: options.initializeNetwork }),
+  );
   router.use(async (req, res, next) => {
     const authorization = req.get('authorization');
     if (await authorizes(authorization)) {

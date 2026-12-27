@@ -1,14 +1,15 @@
 import { ArrowUpRight } from 'lucide-react';
+import { badgeTone } from './labels';
 import { groupNetworkAlerts } from './network-alert-evidence';
 import type { ReportDays } from './NetworkReportTable';
 import { observationTime } from './NetworkSnapshots';
 import { networkAgentHref, networkPageHref } from './network-routes';
-import { NetworkLink } from './NetworkLink';
+import { Link } from './router';
 
 const severityStyle = {
-  Critical: 'badge-error badge-soft',
-  High: 'badge-warning badge-soft',
-  Medium: 'badge-info badge-soft',
+  Critical: badgeTone.danger,
+  High: badgeTone.warning,
+  Medium: badgeTone.info,
   Low: 'badge-outline',
   Info: 'badge-ghost',
 };
@@ -28,19 +29,19 @@ export function NetworkAlertFeed({
   const visible = overview ? groups.slice(0, 5) : groups;
   return (
     <section
-      className="card min-w-0 border border-base-300 bg-base-100"
+      className="card min-w-0 border border-base-content/15 bg-base-100"
       aria-label={overview ? 'Recent alerts' : 'Usage alerts'}
     >
       <div className="card-body gap-0 p-4 sm:p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold">{overview ? 'Recent alerts' : 'Usage alerts'}</h3>
+          <h2 className="font-semibold">{overview ? 'Recent alerts' : 'Usage alerts'}</h2>
           {overview && (
-            <NetworkLink
+            <Link
               href={networkPageHref('alerts', days)}
-              className="link link-hover inline-flex items-center gap-1 text-sm"
+              className="link link-hover inline-flex items-center gap-1 py-1 text-sm"
             >
               View all alerts <ArrowUpRight size={14} aria-hidden="true" />
-            </NetworkLink>
+            </Link>
           )}
         </div>
         {visible.length === 0 && (
@@ -49,7 +50,7 @@ export function NetworkAlertFeed({
           </p>
         )}
         {visible.length > 0 && (
-          <ul className="divide-y divide-base-300 border-t border-base-300">
+          <ul className="divide-y divide-base-content/15 border-t border-base-content/15">
             {visible.map((row) => (
               <li key={row.key} className="space-y-1.5 py-3 last:pb-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -74,19 +75,16 @@ export function NetworkAlertFeed({
                   <time dateTime={row.observedAt}>{observationTime(row.observedAt, timezone)}</time>
                 </p>
                 <details className="text-sm">
-                  <summary className="w-fit cursor-pointer rounded-sm font-medium">
+                  <summary className="w-fit cursor-pointer rounded-sm py-1 font-medium">
                     Evidence and next step
                   </summary>
                   <div className="mt-2 space-y-1 text-base-content/70">
                     <p>{row.source}</p>
                     <p>{row.nextStep}</p>
                     {row.agentId && (
-                      <NetworkLink
-                        href={networkAgentHref(row.agentId, days)}
-                        className="link link-hover"
-                      >
+                      <Link href={networkAgentHref(row.agentId, days)} className="link link-hover">
                         View {row.agent} activity
-                      </NetworkLink>
+                      </Link>
                     )}
                   </div>
                 </details>

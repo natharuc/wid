@@ -14,6 +14,7 @@ import {
   getDefaultEnvironment,
 } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
+import { JournalKey } from '../src/infrastructure/journal-key.js';
 import { NetworkFiles } from '../src/infrastructure/network-files.js';
 import { defaultNetworkSettings } from '../src/domain/network-snapshot.js';
 import { instanceId, setDesiredState } from '../src/runtime.js';
@@ -92,7 +93,10 @@ async function stopBackend(url: string, directory: string) {
     if (await backendRunning(url, directory)) {
       await fetch(`${url}/api/shutdown`, {
         method: 'POST',
-        headers: { 'X-WID-Client': 'wid' },
+        headers: {
+          'X-WID-Client': 'wid',
+          Authorization: `Bearer ${await new JournalKey(directory).provision()}`,
+        },
       }).catch(() => {});
       return false;
     }
@@ -223,16 +227,23 @@ test('one stdio bridge recovers a stopped backend with concurrent requests and i
     assert.equal(decode<{ tasks: { id: string }[] }>(tasks).tasks[0].id, created.task.id);
     const firstEvent = decode<{ event: { id: string } }>(first).event;
     assert.equal(decode<{ event: { id: string } }>(duplicate).event.id, firstEvent.id);
-    const snapshot = decode<{ tasks: { id: string }[]; events: { id: string }[] }>(
-      await client.callTool({ name: 'wid_list_tasks', arguments: { context: 'Recovery QA' } }),
+    const stored = decode<{ records: number; events: { id: string }[] }>(
+      await client.callTool({ name: 'wid_get_task', arguments: { taskId: created.task.id } }),
+    );
+    assert.equal(stored.records, 2);
+    assert.deepEqual(
+      stored.events.map((event) => event.id),
+      [firstEvent.id, created.event.id],
+    );
+    const found = decode<{ total: number; matches: { eventId: string }[] }>(
+      await client.callTool({
+        name: 'wid_search_history',
+        arguments: { query: 'temporary backend', context: 'recovery qa' },
+      }),
     );
     assert.deepEqual(
-      snapshot.tasks.map((task) => task.id),
-      [created.task.id],
-    );
-    assert.deepEqual(
-      snapshot.events.map((event) => event.id),
-      [created.event.id, firstEvent.id],
+      found.matches.map((match) => match.eventId),
+      [firstEvent.id],
     );
     assert.equal(transport.pid, bridgePid);
   } finally {
@@ -351,6 +362,49 @@ test('a lost mutation response keeps the exact payload and transport retries are
     assert.equal(failed.isError, true);
     assert.equal(received.length, 4);
     assert.equal(received[2], received[3]);
+  } finally {
+    await client?.close();
+    await new Promise<void>((done, reject) =>
+      server.close((error) => (error ? reject(error) : done())),
+    );
+    await rm(directory, { recursive: true });
+  }
+});
+
+test('an agent sends nothing to another program that answers in place of the service', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-impostor-'));
+  const port = await unusedPort();
+  await new SettingsStore(directory).update((config) => ({ ...config, port }));
+  const key = new JournalKey(directory);
+  await key.provision();
+  let trusted = true;
+  const received: string[] = [];
+  const server = createHttpServer(async (request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/health') {
+      const proof = await key.prove(trusted ? String(request.headers['x-wid-challenge']) : 'old');
+      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory), proof }));
+      return;
+    }
+    received.push(`${request.url} ${request.headers.authorization}`);
+    response.end('[]');
+  });
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  let client: Client | undefined;
+  try {
+    client = (await connect(directory)).client;
+    assert.deepEqual(
+      decode(await client.callTool({ name: 'wid_list_contexts', arguments: {} })),
+      [],
+    );
+    assert.deepEqual(received, [`/api/agent/codex/contexts Bearer ${await key.read()}`]);
+    // Another program takes the port while the agent session stays open.
+    trusted = false;
+    const refused = await client.callTool({ name: 'wid_list_contexts', arguments: {} });
+    assert.equal(refused.isError, true);
+    assert.match(textOf(refused), /Another application/);
+    await assert.rejects(connect(directory), /Another application/);
+    assert.equal(received.length, 1);
   } finally {
     await client?.close();
     await new Promise<void>((done, reject) =>

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Choices } from './parts';
 
 interface ReportColumn<Row> {
   label: string;
@@ -24,7 +25,7 @@ export function NetworkReportTable<Row>({
   const visiblePage = Math.min(lastPage, page);
   const offset = visiblePage * pageSize;
   return (
-    <section className="card bg-base-100 border border-base-300 min-w-0">
+    <section className="card bg-base-100 border border-base-content/15 min-w-0">
       <div className="card-body p-4 sm:p-6 gap-3">
         <h3 className="card-title text-base">{title}</h3>
         {rows.length === 0 ? (
@@ -87,6 +88,11 @@ export function NetworkReportTable<Row>({
 }
 
 export type ReportDays = 1 | 7 | 30;
+const reportWindows: { value: ReportDays; label: string }[] = [
+  { value: 1, label: 'Today' },
+  { value: 7, label: '7 days' },
+  { value: 30, label: '30 days' },
+];
 
 export function NetworkReportWindow({
   value,
@@ -95,18 +101,5 @@ export function NetworkReportWindow({
   value: ReportDays;
   onChange: (days: ReportDays) => void;
 }) {
-  return (
-    <label className="fieldset">
-      <span className="fieldset-legend">Report window</span>
-      <select
-        className="select w-auto"
-        value={value}
-        onChange={(event) => onChange(Number(event.target.value) as ReportDays)}
-      >
-        <option value={1}>Today</option>
-        <option value={7}>7 days</option>
-        <option value={30}>30 days</option>
-      </select>
-    </label>
-  );
+  return <Choices label="Period" value={value} options={reportWindows} onChange={onChange} />;
 }
