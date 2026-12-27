@@ -27,19 +27,25 @@ async function readAccessList(directory: string) {
   }
 }
 
+export function isPrivateAccess(access: string, user: string) {
+  // Windows writes the built-in Administrator as LA instead of its identifier.
+  const entries = (access.match(/\([^)]*\)/g) ?? []).map((entry) =>
+    user.endsWith('-500') ? entry.replace(/;LA\)$/, `;${user})`) : entry,
+  );
+  const wanted = [user, 'SY', 'BA'].map((account) => `(A;OICI;FA;;;${account})`);
+  return (
+    access.startsWith('D:P') &&
+    entries.length === wanted.length &&
+    wanted.every((entry) => entries.includes(entry))
+  );
+}
+
 // Only this user, the Windows service and administrators may open the journal and its key. Other
 // local accounts, such as those an agent uses to isolate commands, can have the whole profile.
 export async function protectDataDirectory(directory: string) {
   const user = /"(S-1-[\d-]+)"/.exec(await run('whoami.exe', ['/user', '/fo', 'csv', '/nh']))?.[1];
   if (!user) throw new Error('Could not identify the current Windows user.');
-  const access = await readAccessList(directory);
-  const entries: string[] = access.match(/\([^)]*\)/g) ?? [];
-  const wanted = [user, 'SY', 'BA'].map((account) => `(A;OICI;FA;;;${account})`);
-  const isPrivate =
-    access.startsWith('D:P') &&
-    entries.length === wanted.length &&
-    wanted.every((entry) => entries.includes(entry));
-  if (isPrivate) return false;
+  if (isPrivateAccess(await readAccessList(directory), user)) return false;
   // Entries that other programs added to this folder leave only with a reset.
   await run('icacls.exe', [directory, '/reset', '/q']);
   await run('icacls.exe', [
