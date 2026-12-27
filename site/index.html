@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en" data-theme="corporate" class="scroll-smooth motion-reduce:scroll-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <script src="./theme.js"></script>
+    <title>WID, a journal of the work you do with AI agents</title>
+    <meta
+      name="description"
+      content="WID records the work you do with AI agents, counts AI usage and finds credentials in conversations. It runs on your computer and stays there."
+    />
+    <link rel="canonical" href="https://natharuc.github.io/wid/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://natharuc.github.io/wid/" />
+    <meta property="og:title" content="WID: what did I do today?" />
+    <meta
+      property="og:description"
+      content="A journal of the work you do with AI agents. It runs on your computer and stays there."
+    />
+    <meta property="og:image" content="https://natharuc.github.io/wid/social.png" />
+    <meta property="og:image:alt" content="The WID logo and the question: What did I do today?" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#1A1A1A" />
+    <link rel="icon" href="../ui/public/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../ui/public/apple-touch-icon.png" />
+    <link rel="stylesheet" href="../ui/framework.css" />
+  </head>
+  <body class="bg-base-100 text-base-content antialiased">
+    <a
+      class="btn btn-sm sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-20"
+      href="#content"
+      >Skip to the content</a
+    >
+    <div class="relative overflow-x-clip">
+      <header class="relative z-10 mx-auto flex max-w-6xl items-center gap-1 px-5 py-5 sm:px-8">
+        <a class="mr-auto" href="#content" aria-label="WID">
+          <img
+            class="h-9 w-auto dark:hidden"
+            src="../brand/05-check/logo/wid-logo-light.svg"
+            width="85"
+            height="36"
+            alt=""
+          />
+          <img
+            class="hidden h-9 w-auto dark:block"
+            src="../brand/05-check/logo/wid-logo-dark.svg"
+            width="85"
+            height="36"
+            alt=""
+          />
+        </a>
+        <nav class="hidden items-center gap-1 sm:flex lg:mr-10" aria-label="Page">
+          <a class="btn btn-ghost btn-sm font-medium" href="#set-up">Set up</a>
+          <a class="btn btn-ghost btn-sm font-medium" href="#agents">Agents</a>
+          <a class="btn btn-ghost btn-sm font-medium" href="#privacy">Privacy</a>
+        </nav>
+        <a
+          class="btn btn-ghost btn-square bg-base-100"
+          href="https://github.com/natharuc/wid"
+          aria-label="WID on GitHub"
+        >
+          <svg class="size-5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"
+            />
+          </svg>
+        </a>
+        <button
+          id="theme"
+          type="button"
+          class="btn btn-ghost btn-square bg-base-100"
+          aria-label="Dark theme"
+          aria-pressed="false"
+        >
+          <svg
+            class="size-5 fill-none stroke-current stroke-2 dark:hidden"
+            viewBox="0 0 24 24"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+            />
+          </svg>
+          <svg
+            class="hidden size-5 fill-none stroke-current stroke-2 dark:block"
+            viewBox="0 0 24 24"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="4" />
+            <path
+              d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+            />
+          </svg>
+        </button>
+      </header>
+      <main id="content" class="relative">
+        <section class="mx-auto max-w-6xl px-5 pt-14 sm:px-8 lg:pt-24">
+          <div class="relative">
+            <svg
+              class="pointer-events-none absolute right-[calc(50%-58vw)] -bottom-40 hidden w-[50vw] 2xl:right-[-22rem] 2xl:w-[50rem] fill-emerald-600 lg:block dark:fill-emerald-400"
+              viewBox="196 97 280 318"
+              aria-hidden="true"
+            >
+              <path
+                d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+              />
+            </svg>
+            <div class="relative">
+              <h1
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white max-w-2xl text-6xl leading-[1.02] font-semibold tracking-tight sm:text-7xl lg:text-8xl"
+              >
+                What did<br />I do today<span class="-ml-[0.09em]">?</span>
+              </h1>
+              <p class="mt-8 max-w-lg text-lg leading-relaxed text-base-content/85 sm:text-xl">
+                WID is a journal of the work you do with AI agents. The agents write it while they
+                work. You read it in your browser, and it stays on your computer.
+              </p>
+              <div class="mt-10 flex flex-wrap gap-3">
+                <a
+                  class="btn btn-lg h-13 border-0 bg-neutral-900 text-white shadow-none hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
+                  href="https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi"
+                  >Download for Windows</a
+                >
+                <a
+                  class="btn btn-lg h-13 border-base-content/25 bg-base-100 shadow-none"
+                  href="https://github.com/natharuc/wid"
+                  >Source on GitHub</a
+                >
+              </div>
+              <p class="mt-5 text-sm text-base-content/75">
+                Free, under the MIT license. On macOS and Linux, WID runs on Node.js.
+              </p>
+            </div>
+          </div>
+          <figure class="relative mt-16 lg:mt-24">
+            <div
+              class="mx-auto max-w-sm overflow-hidden rounded-xl border border-base-content/20 bg-base-200 shadow-2xl sm:max-w-none"
+            >
+              <picture class="dark:hidden">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/overview-light-narrow.webp"
+                  width="390"
+                  height="720"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/overview-light.webp"
+                  width="1360"
+                  height="850"
+                  alt="The WID overview: four tasks of today with their latest results, credentials to review and AI usage of the last seven days."
+                  fetchpriority="high"
+                  decoding="async"
+                />
+              </picture>
+              <picture class="hidden dark:block">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/overview-dark-narrow.webp"
+                  width="390"
+                  height="720"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/overview-dark.webp"
+                  width="1360"
+                  height="850"
+                  alt="The WID overview: four tasks of today with their latest results, credentials to review and AI usage of the last seven days."
+                  fetchpriority="high"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+            <figcaption class="mt-4 text-sm text-base-content/75">
+              WID 0.12 with sample data.
+            </figcaption>
+          </figure>
+        </section>
+        <div class="mx-auto mt-24 max-w-6xl px-5 sm:px-8 lg:mt-32">
+          <article
+            class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+          >
+            <div class="lg:sticky lg:top-12 lg:self-start">
+              <h2
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+              >
+                What did I finish, and what is stuck?
+              </h2>
+              <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+                A day lists what was delivered, what advanced and what is blocked. Each line says
+                who did it and which evidence supports it. One click copies the day as text.
+              </p>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-base-content/15 shadow-xl">
+              <picture class="dark:hidden">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/journal-light-narrow.webp"
+                  width="390"
+                  height="700"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/journal-light.webp"
+                  width="800"
+                  height="776"
+                  alt="The journal of one day with four tasks, each with its result, its author and its evidence."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <picture class="hidden dark:block">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/journal-dark-narrow.webp"
+                  width="390"
+                  height="700"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/journal-dark.webp"
+                  width="800"
+                  height="776"
+                  alt="The journal of one day with four tasks, each with its result, its author and its evidence."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </article>
+          <article
+            class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+          >
+            <div class="lg:sticky lg:top-12 lg:self-start">
+              <h2
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+              >
+                How much of it was my time?
+              </h2>
+              <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+                Time belongs to a task and a day, and always says whether it was measured or
+                estimated. The running time of an agent never counts as yours. A day without records
+                stays unknown.
+              </p>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-base-content/15 shadow-xl">
+              <picture class="dark:hidden">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/time-light-narrow.webp"
+                  width="390"
+                  height="428"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/time-light.webp"
+                  width="800"
+                  height="486"
+                  alt="The human time of a task on three days, 50 minutes measured and 1 hour 5 minutes estimated, with its links and its AI conversation."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <picture class="hidden dark:block">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/time-dark-narrow.webp"
+                  width="390"
+                  height="428"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/time-dark.webp"
+                  width="800"
+                  height="486"
+                  alt="The human time of a task on three days, 50 minutes measured and 1 hour 5 minutes estimated, with its links and its AI conversation."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </article>
+          <article
+            class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+          >
+            <div class="lg:sticky lg:top-12 lg:self-start">
+              <h2
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+              >
+                How much AI do I use?
+              </h2>
+              <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+                Conversations, prompts, responses and tokens of Codex, Claude Code, GitHub Copilot
+                and OpenCode, by day, project and model.
+              </p>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-base-content/15 shadow-xl">
+              <picture class="dark:hidden">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/usage-light-narrow.webp"
+                  width="390"
+                  height="800"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/usage-light.webp"
+                  width="800"
+                  height="787"
+                  alt="AI usage of 30 days: 107 conversations, 835 prompts, and a chart of the tokens written per day by each agent."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <picture class="hidden dark:block">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/usage-dark-narrow.webp"
+                  width="390"
+                  height="800"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/usage-dark.webp"
+                  width="800"
+                  height="787"
+                  alt="AI usage of 30 days: 107 conversations, 835 prompts, and a chart of the tokens written per day by each agent."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </article>
+          <article
+            class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+          >
+            <div class="lg:sticky lg:top-12 lg:self-start">
+              <h2
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+              >
+                Did a password end up in a conversation?
+              </h2>
+              <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+                WID finds keys, tokens and passwords that you pasted, or that an agent read from a
+                file. Each one comes with the steps to replace it. Codex and Claude Code prompts can
+                also be checked before they are sent.
+              </p>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-base-content/15 shadow-xl">
+              <picture class="dark:hidden">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/security-light-narrow.webp"
+                  width="390"
+                  height="700"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/security-light.webp"
+                  width="800"
+                  height="784"
+                  alt="A list of exposed credentials to review: a GitHub token, a password inside a database URL, an AWS access key and an Azure account key."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+              <picture class="hidden dark:block">
+                <source
+                  media="(max-width: 639px)"
+                  srcset="./screens/security-dark-narrow.webp"
+                  width="390"
+                  height="700"
+                />
+                <img
+                  class="h-auto w-full"
+                  src="./screens/security-dark.webp"
+                  width="800"
+                  height="784"
+                  alt="A list of exposed credentials to review: a GitHub token, a password inside a database URL, an AWS access key and an Azure account key."
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </article>
+        </div>
+        <section id="set-up" class="mt-10 bg-neutral-900 text-white dark:bg-black">
+          <div class="mx-auto max-w-6xl px-5 py-20 sm:px-8 lg:py-28">
+            <h2
+              class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-4xl font-semibold tracking-tight sm:text-5xl"
+            >
+              Set up
+            </h2>
+            <ol class="mt-14 grid grid-cols-[minmax(0,1fr)] gap-14 lg:grid-cols-3 lg:gap-12">
+              <li class="flex min-w-0 flex-col">
+                <span
+                  class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                  aria-hidden="true"
+                  >1</span
+                >
+                <h3 class="mt-4 text-xl font-semibold">Install</h3>
+                <p class="mt-2 leading-relaxed text-white/80">
+                  The
+                  <a
+                    class="link"
+                    href="https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi"
+                    >Windows installer</a
+                  >
+                  adds a service that starts with your session and updates itself. It is signed with
+                  WID’s own certificate, which Windows does not know.
+                  <a
+                    class="link"
+                    href="https://github.com/natharuc/wid/blob/main/packaging/windows/README.md#first-installation"
+                    >Check the signature</a
+                  >
+                  before you open it.
+                </p>
+                <p class="mt-2 leading-relaxed text-white/80">With Node.js 22.13 or later:</p>
+                <pre
+                  class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
+                ><code>npm install -g https://github.com/natharuc/wid/releases/latest/download/wid.tgz
+wid start --background</code></pre>
+              </li>
+              <li class="flex min-w-0 flex-col">
+                <span
+                  class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                  aria-hidden="true"
+                  >2</span
+                >
+                <h3 class="mt-4 text-xl font-semibold">Connect your agents</h3>
+                <p class="mt-2 leading-relaxed text-white/80">
+                  Open the Agents page and turn on the ones you use. WID adds its own entry to their
+                  settings and leaves the rest as it is.
+                </p>
+                <pre
+                  class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
+                ><code>http://127.0.0.1:4318/agents</code></pre>
+                <p class="mt-2 leading-relaxed text-white/80">Or in a terminal:</p>
+                <pre
+                  class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
+                ><code>wid agent claude</code></pre>
+              </li>
+              <li class="flex min-w-0 flex-col">
+                <span
+                  class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                  aria-hidden="true"
+                  >3</span
+                >
+                <h3 class="mt-4 text-xl font-semibold">Work as usual</h3>
+                <p class="mt-2 leading-relaxed text-white/80">
+                  In the next conversation, the agent records your request, the progress and the
+                  result. There is nothing to fill in.
+                </p>
+                <p class="mt-2 leading-relaxed text-white/80">
+                  Correct a record by telling the agent what is wrong.
+                </p>
+              </li>
+            </ol>
+          </div>
+        </section>
+        <section id="agents" class="mx-auto max-w-6xl px-5 py-20 sm:px-8 lg:py-28">
+          <h2
+            class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-4xl font-semibold tracking-tight sm:text-5xl"
+          >
+            Agents
+          </h2>
+          <div
+            class="mt-10 overflow-x-auto"
+            tabindex="0"
+            role="region"
+            aria-label="What WID does with each agent"
+          >
+            <table class="table sm:table-lg">
+              <thead>
+                <tr class="text-base-content">
+                  <th scope="col" class="pl-0">Agent</th>
+                  <th scope="col" class="px-1 text-center whitespace-normal sm:px-5">
+                    Records work
+                  </th>
+                  <th scope="col" class="px-1 text-center whitespace-normal sm:px-5">
+                    Counts usage
+                  </th>
+                  <th scope="col" class="px-1 text-center whitespace-normal sm:px-5">
+                    Checks prompts
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row" class="pr-1 pl-0 font-medium whitespace-nowrap">
+                    <span class="flex items-center gap-3"
+                      ><span
+                        class="grid size-7 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                        ><img
+                          class="size-full"
+                          src="../ui/public/agents/codex.svg"
+                          width="20"
+                          height="20"
+                          alt="" /></span
+                      >Codex</span
+                    >
+                  </th>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" class="pr-1 pl-0 font-medium whitespace-nowrap">
+                    <span class="flex items-center gap-3"
+                      ><span
+                        class="grid size-7 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                        ><img
+                          class="size-full"
+                          src="../ui/public/agents/claude.svg"
+                          width="20"
+                          height="20"
+                          alt="" /></span
+                      >Claude Code</span
+                    >
+                  </th>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" class="pr-1 pl-0 font-medium whitespace-nowrap">
+                    <span class="flex items-center gap-3"
+                      ><span
+                        class="grid size-7 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                        ><img
+                          class="size-full"
+                          src="../ui/public/agents/copilot.svg"
+                          width="20"
+                          height="20"
+                          alt="" /></span
+                      >GitHub Copilot</span
+                    >
+                  </th>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">CLI only</td>
+                  <td class="px-1 text-center sm:px-5">
+                    <span class="text-base-content/60" aria-hidden="true">&ndash;</span
+                    ><span class="sr-only">No</span>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" class="pr-1 pl-0 font-medium whitespace-nowrap">
+                    <span class="flex items-center gap-3"
+                      ><span
+                        class="grid size-7 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                        ><img
+                          class="size-full"
+                          src="../ui/public/agents/opencode.svg"
+                          width="20"
+                          height="20"
+                          alt="" /></span
+                      >OpenCode 2</span
+                    >
+                  </th>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <span class="text-base-content/60" aria-hidden="true">&ndash;</span
+                    ><span class="sr-only">No</span>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" class="pr-1 pl-0 font-medium whitespace-nowrap">
+                    <span class="flex items-center gap-3"
+                      ><span
+                        class="grid size-7 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                        ><img
+                          class="size-full"
+                          src="../ui/public/agents/cursor.svg"
+                          width="20"
+                          height="20"
+                          alt="" /></span
+                      >Cursor</span
+                    >
+                  </th>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <span class="text-base-content/60" aria-hidden="true">&ndash;</span
+                    ><span class="sr-only">No</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <span class="text-base-content/60" aria-hidden="true">&ndash;</span
+                    ><span class="sr-only">No</span>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" class="pr-1 pl-0 font-medium whitespace-nowrap">
+                    <span class="flex items-center gap-3"
+                      ><span
+                        class="grid size-7 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                        ><img
+                          class="size-full"
+                          src="../ui/public/agents/gemini.svg"
+                          width="20"
+                          height="20"
+                          alt="" /></span
+                      >Gemini CLI</span
+                    >
+                  </th>
+                  <td class="px-1 text-center sm:px-5">
+                    <svg
+                      class="mx-auto size-5 fill-emerald-600 dark:fill-emerald-400"
+                      viewBox="196 97 280 318"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M196 224.254 L262.667 224.254 L309.333 335.365 L409.333 97.27 L476 97.27 L342.667 414.73 L276 414.73Z"
+                      /></svg
+                    ><span class="sr-only">Yes</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <span class="text-base-content/60" aria-hidden="true">&ndash;</span
+                    ><span class="sr-only">No</span>
+                  </td>
+                  <td class="px-1 text-center sm:px-5">
+                    <span class="text-base-content/60" aria-hidden="true">&ndash;</span
+                    ><span class="sr-only">No</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="mt-6 max-w-prose text-sm leading-relaxed text-base-content/75">
+            Prompts are checked before they are sent. To record, WID gives each agent the tools and
+            the instructions. An agent can still forget, so a missing record does not mean that
+            nothing was done.
+          </p>
+        </section>
+        <section id="privacy" class="mx-auto max-w-6xl px-5 pb-24 sm:px-8 lg:pb-32">
+          <h2
+            class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-4xl font-semibold tracking-tight sm:text-5xl"
+          >
+            Privacy
+          </h2>
+          <dl class="mt-12 grid gap-x-16 gap-y-10 md:grid-cols-2">
+            <div class="border-t border-base-content/20 pt-5">
+              <dt class="text-lg font-semibold">Only this computer can open it</dt>
+              <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                WID answers on 127.0.0.1. On Windows, the dashboard opens only in a browser of your
+                own account. Any other program needs an access key.
+              </dd>
+            </div>
+            <div class="border-t border-base-content/20 pt-5">
+              <dt class="text-lg font-semibold">No account and no telemetry</dt>
+              <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                WID sends none of your data. The Windows service asks GitHub for new versions.
+              </dd>
+            </div>
+            <div class="border-t border-base-content/20 pt-5">
+              <dt class="text-lg font-semibold">Reading conversations is your choice</dt>
+              <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                It is off until you turn it on. WID then keeps counts and dates. For a credential it
+                keeps the type and a fingerprint, never the value.
+              </dd>
+            </div>
+            <div class="border-t border-base-content/20 pt-5">
+              <dt class="text-lg font-semibold">Records are not rewritten</dt>
+              <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                A correction is added beside the original, and both stay in the history.
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </main>
+    </div>
+    <footer class="border-t border-base-content/20">
+      <div
+        class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-5 px-5 py-10 text-sm sm:px-8"
+      >
+        <img
+          class="mr-auto h-7 w-auto dark:hidden"
+          src="../brand/05-check/logo/wid-logo-light.svg"
+          width="66"
+          height="28"
+          alt="WID"
+          loading="lazy"
+        />
+        <img
+          class="mr-auto hidden h-7 w-auto dark:block"
+          src="../brand/05-check/logo/wid-logo-dark.svg"
+          width="66"
+          height="28"
+          alt="WID"
+          loading="lazy"
+        />
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid#readme"
+          >Documentation</a
+        >
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid/releases">Releases</a>
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid/issues"
+          >Report a problem</a
+        >
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid/blob/main/LICENSE"
+          >MIT license</a
+        >
+      </div>
+    </footer>
+  </body>
+</html>
