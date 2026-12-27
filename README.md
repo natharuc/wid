@@ -1,129 +1,170 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/01-logo/svg/wid-logo-branco.svg">
-  <img src="brand/01-logo/svg/wid-logo-grafite.svg" alt="WID" width="280">
+  <source media="(prefers-color-scheme: dark)" srcset="brand/05-check/logo/wid-logo-dark.svg">
+  <img src="brand/05-check/logo/wid-logo-light.svg" alt="WID" width="220">
 </picture>
 
-**What I did?** A local journal of tasks and human work time, with a web dashboard and MCP for agents.
+WID is a journal of the work you do with AI agents. The agents write it while they work, and you read it in your browser. It runs on your computer and sends none of your data.
 
-WID answers **what I did each day, how much time I spent on each task, and how many hours I have recorded this month**. Intentions, progress, decisions, blockers, and deliveries persist with their sources. Estimates remain explicitly labeled as estimates.
+**[natharuc.github.io/wid](https://natharuc.github.io/wid/)**
 
-## Run locally
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/screens/overview-dark.webp">
+  <img src="site/public/screens/overview-light.webp" alt="The WID overview: four tasks of today with their latest results, credentials to review and AI usage of the last seven days.">
+</picture>
 
-Windows x64 service installation and signed automatic updates are documented in
-[Windows installation and releases](packaging/windows/README.md).
+WID 0.12 with sample data.
 
-Node.js **22.13+** is required. Docker and a separate database server are unnecessary: the default is embedded PostgreSQL through [PGlite](https://pglite.dev/), persisted on disk.
+## Install
 
-Install the compiled release package:
+### Windows
+
+Download [wid-windows-x64.msi](https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi). It installs WID and a Windows service that runs it while you are signed in, starts it again after a failure and installs new signed versions.
+
+The installer is signed with WID's own certificate, which Windows does not know. Before the first installation, [check the signature and add the certificate](packaging/windows/README.md#first-installation). Automatic updates need the certificate too.
+
+The installer does not add a `wid` command. To use the commands on this page, define it first in PowerShell:
+
+```powershell
+function wid { & "$env:ProgramFiles\WID\runtime\node.exe" "$env:ProgramFiles\WID\app\dist\server\cli.js" @args }
+```
+
+### npm
+
+On Windows, macOS or Linux with Node.js 22.13 or later:
 
 ```sh
 npm install -g https://github.com/natharuc/wid/releases/latest/download/wid.tgz
-wid setup
 wid start --background
 ```
 
-Open **http://127.0.0.1:4318**. Enable agents on the **Agents** page or through the CLI:
+The package is `@natharuc/wid`. The npm name `wid` belongs to another project.
+
+### Connect your agents
+
+Open **http://127.0.0.1:4318**, turn on your agents on the **Agents** page and open a new session of each one. `wid agent claude` does the same in a terminal. No agent is turned on by itself, and WID changes [only its own entries](#agent-configuration) in their configuration.
+
+From then on, the agents create the tasks and record what was done. To correct a record, ask an agent.
+
+## Dashboard
+
+| Page     | What it shows                                                                                                                                                                                       |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview | Today, or the last day with records, the last 14 days, the open work, and short panels for Security and AI usage.                                                                                   |
+| Journal  | One day by task, with results, author and evidence. A calendar of the month with the human time recorded and the days without it.                                                                   |
+| Tasks    | Search by title, project, company or link, and filters by status. Each task has a page, `/task/{id}`, with the latest result, the history, the human time per day, the links and the conversations. |
+| AI usage | Conversations, prompts, responses and tokens of the last 7, 14, 30 or 90 days, by agent, project and model.                                                                                         |
+| Security | Exposed credentials and personal data, and the checks before sending. On Windows, also alerts, a check for any text, and network data.                                                              |
+| Agents   | The agents on this computer, whether they use WID and when they last recorded something.                                                                                                            |
+| Settings | Time zone, theme, reading of conversation files, JSON export and version.                                                                                                                           |
+
+Ctrl+K searches tasks and everything recorded. **Copy summary** copies a day as text. The dashboard is for reading and has no forms to create or change tasks.
+
+## Conversation files
+
+Codex, Claude Code, GitHub Copilot CLI and OpenCode save their conversations in files on your computer. WID can read these files to count AI usage and to find credentials and personal data in them. **This is off until you turn it on**, on the AI usage or the Security page. In Settings, you can stop it and delete everything it stored.
+
+- **WID keeps** counts, dates, model names, project folder names, file names, conversation IDs and hashed response IDs. For each finding, it keeps the type, the origin, the project and the dates. A credential also gets a keyed fingerprint, so that WID recognizes the same value again.
+- **WID never keeps or sends** the text of a conversation, the value of a credential or personal data.
+
+| Agent              | Files that WID reads                                              |
+| ------------------ | ----------------------------------------------------------------- |
+| Codex              | `sessions` and `archived_sessions` in `$CODEX_HOME` or `~/.codex` |
+| Claude Code        | `projects` in `$CLAUDE_CONFIG_DIR` or `~/.claude`                 |
+| GitHub Copilot CLI | `session-state` in `$COPILOT_HOME` or `~/.copilot`                |
+| OpenCode           | `opencode/opencode.db` in `$XDG_DATA_HOME` or `~/.local/share`    |
+
+WID reads the files in place and never changes them. Every three minutes it reads what is new, and it deletes its own results after 400 days. Copilot does not save how many tokens it reads. Compressed Codex files need Node.js 22.15 or later.
+
+### Exposed credentials and personal data
+
+Everything in a conversation is sent to the provider of the model. **Security** lists the API keys, tokens, passwords and private keys that appeared in conversations, with the agent, the project and the conversation. It says whether you wrote the value, the agent read it or the agent wrote it, and how to replace it. You can mark a finding as replaced or as not a secret. Personal data covers CPF and payment card numbers written with separators.
+
+WID finds values by their format and does not test whether they work. A finding can be an example or an expired key, and a value in an unknown format is missed.
+
+### Checks before sending
+
+On Windows, WID can check the text of a prompt before Codex or Claude Code sends it:
 
 ```sh
-wid agent codex
-# Optional, if you use these agents:
-wid agent claude
-wid agent cursor
+wid security claude alert
+wid security codex block-critical
 ```
 
-Open a **new agent session** to load MCP and its instructions. `npm install` does not modify global configuration; `wid setup` only detects clients. Activation is explicit and reversible.
+`alert` warns about possible sensitive content. `block-critical` also blocks prompts with credentials or private keys. `off` stops the check. Open a new session afterwards. Codex asks you to review the hook before it runs.
 
-The npm name `wid` already belongs to another project. This package is named **`@natharuc/wid`**, with the **`wid`** executable. Release packages are distributed through GitHub.
+The check covers only the text of the prompt, up to 64 KiB. Attachments, files that the agent reads, chats in the browser and cloud sessions are outside it. The Security page shows when the last prompt was checked. On any system, `wid security check` checks UTF-8 text from stdin.
 
-### Automatic startup and recovery on Windows
+### Network
 
-After installing the compiled package, enable the current user's startup task:
+On Windows, WID samples the connections of recognized agents once a minute and counts the requests that Codex and Gemini CLI report. **This starts by itself.** To count requests, WID adds a local metrics setting to the configuration of these two agents when they have none. It keeps addresses and counts, never the content. Pause it or turn it off in **Security → Network → Network settings**, or with `wid network pause` and `wid network disable`. [Scope, storage and coverage](docs/network-snapshots.md).
+
+## Time
+
+Time belongs to a task and a local day. Each record is the total of that day, so a new one replaces the earlier one: 40 minutes revised to 60 are 60, not 100.
+
+| Category          | Meaning                                                                    |
+| ----------------- | -------------------------------------------------------------------------- |
+| `human_measured`  | Time that you measured or reported.                                        |
+| `human_estimated` | An agent's estimate of your total time, with its reasons and a confidence. |
+| `agent_run`       | Running time of an agent. Never counted as human time.                     |
+| `wait`            | Waiting and job time. Never counted as human time.                         |
+
+The human time of a task on a day is the greater of measured and estimated time. With 30 measured minutes and an estimate of 90, the day has 90 minutes: 30 measured and 60 estimated.
+
+WID has no timer. The length of a chat, pauses, tool runtime and the number of messages never become human time. Without evidence the time stays unknown, and a day without records is unknown, not free. The report of a month states the total, its measured and estimated parts, the days without time and the days above 24 hours:
 
 ```sh
-wid autostart install
-wid autostart status
+wid report 2026-11
 ```
 
-This registers a hidden Windows Scheduled Task with limited privileges. Its triggers run at logon and every minute. Windows ignores repeat launches while the task is running. The supervisor checks the backend every five seconds and restarts it with a bounded retry delay. The repeating trigger restores supervision after the task also exits, including terminations that Windows does not retry immediately. On an existing installation, `wid autostart repair` adds the recovery trigger without restarting the running instance. `wid autostart status` reports whether the trigger is installed. The computer must be awake and the user signed in. WID keeps the configured port, normally **4318**, and the same local URL and data directory.
+## Contexts
 
-`wid stop` explicitly pauses recovery until `wid start` resumes it. `wid autostart remove` stops WID and removes only this installation's owned task; records and settings remain on disk. Installation never enables agents, opens public ports, or stores database credentials. A conflicting scheduler task or another application's port is preserved and reported. Automatic startup currently supports the default embedded database on Windows; other platforms can run WID in the foreground or background with their own process manager.
+A context is a free name that the agent chooses for a task, such as `Personal`, `Product` or `Research / Client A`. There is no fixed list. Company and project are separate, optional fields. Capital letters, accents and repeated spaces do not make a new context.
 
-`wid status` reports health, desired state, data directory, and log location. Diagnostics are written to `logs/backend.jsonl`, `logs/supervisor.jsonl`, and `logs/client.jsonl` in the data directory, with two rotated generations per file at approximately 256 KiB each. They contain runtime lifecycle and error summaries, without conversation contents or database connection URLs. Logging failures do not stop the service. The dashboard refreshes automatically and clears a transient connection error after a successful refresh; an existing stdio MCP connection also attempts recovery after transport failure. Explicitly stopped instances remain stopped.
+The selector in the header filters the work pages, the search and the export. AI usage, Security, Agents and Settings always describe the whole computer. When a task moves to another context, its whole history and time move with it, and the change is recorded. Tasks without a context are in `OUTROS`.
 
-### Update the installation
+## MCP tools
 
-An installation from a tarball does not automatically track later releases with `npm update`. To install the latest published version:
+| Tool                                                                 | Use                                                                                                        |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `wid_list_tasks`                                                     | Find or list tasks, with their latest fact.                                                                |
+| `wid_get_task`                                                       | Read one task with its totals and newest records.                                                          |
+| `wid_search_history`                                                 | Search everything recorded, newest day first.                                                              |
+| `wid_create_task`                                                    | Record the intention to work.                                                                              |
+| `wid_record_event`                                                   | Record progress, decisions, blockers, results, links, past facts and corrections.                          |
+| `wid_estimate_day`                                                   | Set the estimated human time of a task on a day.                                                           |
+| `wid_report_day`, `wid_report_month`                                 | Read the activity and the time of a day or a month.                                                        |
+| `wid_list_contexts`                                                  | List the contexts in use.                                                                                  |
+| `wid_check_local_prompt`                                             | Check a prompt before it is sent. The hooks of the Windows service call it.                                |
+| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, AI requests and alerts. Only after `wid network share --agent <id> --consent`. |
 
-```sh
-wid stop
-npm install -g --prefer-online https://github.com/natharuc/wid/releases/latest/download/wid.tgz
-wid start --background
-wid --version
-# If automatic startup was enabled, refresh its installed worker:
-wid autostart install
-```
+WID sends its rules to each agent, but the agent has to follow them. WID does not see work that no agent recorded.
 
-Tasks, settings, and history live in the data directory, separate from the package. Updating at the same installation path preserves agent configuration. To pin a published version, use the `wid.tgz` asset under its release tag.
-
-You can also install from source, with an automatic local build:
-
-```sh
-npm install -g github:natharuc/wid
-```
-
-## MVP
-
-- A quick summary of recent tasks, with outcomes, attribution and expandable evidence. New intentions appear alongside progress and results, ordered by their latest recorded fact.
-- Agents record the work; the tracking dashboard has no task creation or update forms.
-- Structured evidence and observed episodes, without turning messages or conversation windows into human minutes.
-- Tasks with optional company, project, and references to chats, issues, tasks, and PRs.
-- Dynamic contexts chosen by the agent: free-form names, filtered groups and reports, and audited reclassification.
-- Persistent history: intention, start, progress, decision, blocker, completion, and cancellation.
-- Time per **task/day**, estimated by the agent with evidence and confidence or reported by the user.
-- A daily view, timeline, and monthly calendar with explicit coverage.
-- A React interface with DaisyUI components, the corporate (light) / business (dark) themes, and Tailwind layout utilities; no custom CSS. The sun/moon toggle in the header saves the choice in the browser. The first visit follows the system theme, which is applied before the interface renders.
-- Local MCP over **stdio** and **Streamable HTTP**, using the official SDK.
-- Detection and activation/deactivation for Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI, and OpenCode 2.
-- Managed global instructions for Codex and Claude Code; MCP instructions for every client.
-- An optional Claude Code `SessionStart` hook as a recording reminder.
-- JSON export with sources, original timestamps, and correction history.
-- External system URLs belong to tasks and evidence events. This version has no global tool configuration, synchronization, or external credentials.
-
-## Network snapshots and local text checks
-
-On Windows, WID starts local collection for recognized agents when the service starts for the first time. **Network** shows request counts per agent with their sources, coverage and alerts with their reasons. Dedicated pages provide usage records, machine traffic and protection details. Select an agent to open a link such as `/network/codex`. **Traffic** shows measured per-adapter upload and download totals and peaks. **Network settings** contains pause, resume and disable controls. The CLI also supports an explicit application scope:
-
-```sh
-wid network status
-wid network enable --application ollama.exe --retention-days 1 --consent
-wid network pause
-wid network resume
-wid network disable
-wid network report
-wid network purge --confirm
-```
-
-Use `--application` once per process name. Disable to approve a different scope. Pause and disable survive a restart. The dashboard shows sampled TCP connections, local UDP endpoints, partial attribution and AI catalog hints based on exact process names. Sampling occurs once per minute. WID retains up to 240 snapshots, each capped at 250 rows, within the selected one-to-seven-day retention window. Continuous collection fills the count limit in approximately four hours. Export contains daily observation counts by application and protocol without socket addresses or ports. Deleting snapshots requires pause or disable and applies only to network data.
-
-WID configures local request metrics for Codex and Gemini CLI when there is no existing conflicting telemetry configuration. Running agents start reporting in a new process. Copilot network observations are available separately from its request counts. **AI Usage** also displays imported aggregates. **Data Protection** presents metadata findings and checks text or a UTF-8 file you submit. On any supported platform, `wid security check` accepts UTF-8 text through stdin (maximum 64 KiB). Submitted text and matches are transient. See [scope, storage, and coverage](docs/network-snapshots.md).
-
-On Windows, `wid security codex alert` and `wid security claude alert` register local prompt hooks. Review the Codex hook in Settings → Hooks or `/hooks` before it can run. Claude checks apply to local Claude Code, including desktop Code sessions. Claude Chat in the browser or desktop app is outside that hook's coverage. For either supported agent, replace `alert` with `block-critical` or `off` to change behavior. **Network → Alerts** shows redacted prompt findings, usage alerts and connection notices. The overview and agent pages show prompt check coverage.
-
-## Work summaries and evidence
-
-The dashboard opens with the daily summary. Tasks with the most recently recorded facts appear first, including new intentions. Each task shows up to three recent facts, with outcome, attribution, and sources. The first five tasks appear immediately; the rest can be expanded. Administrative updates do not move a task ahead of newer work, and historical facts stay on their original day. Full history, agent execution, and waiting time are secondary. Task details begin with the latest factual summary.
-
-Selecting a day in the monthly calendar opens an extra-large dialog with the same daily details: human work time, work summary, evidence and expandable history. Closing it with the close button, Escape or the backdrop preserves the selected month and calendar page. Empty days keep work time unknown; failed requests can be retried within the dialog.
-
-The agent writes the summary through `work` in `wid_record_event`. For a neutral fact that does not change the task's current state, use `kind: "work_recorded"`. It also works on completed or cancelled tasks and when only the original day is known. Actual lifecycle events can include the same block. On creation, `work` is optional and its outcome must be `planned`.
-
-Contract example with a task ID placeholder and illustrative content:
+### Create a task
 
 ```json
 {
-  "taskId": "existing task UUID",
+  "title": "Review the authentication flow",
+  "context": "Research / Client A",
+  "project": "Portal",
+  "references": [
+    { "label": "Authentication issue", "url": "https://github.com/example/portal/issues/123" }
+  ],
+  "idempotencyKey": "session-123:auth-intention"
+}
+```
+
+`title` and `idempotencyKey` are required, and agents should always pass `context`. `references` are links to the original systems, up to 20 per task. WID does not read or change those systems. A `work` sent here must have the outcome `planned`. Sending the same `idempotencyKey` again with the same content returns the first record. Different content under the same key is refused.
+
+### Record a result
+
+`wid_record_event` describes a result in `work`:
+
+```json
+{
+  "taskId": "UUID of the task",
   "kind": "work_recorded",
-  "note": "Review reported by the user; duration unknown.",
+  "note": "Review reported by the user. Duration unknown.",
   "work": {
     "day": "2026-11-25",
     "summary": "Reviewed the receipt rules and identified the required adjustment.",
@@ -133,7 +174,7 @@ Contract example with a task ID placeholder and illustrative content:
       {
         "id": "conversation-123:review-receipts:observation-1",
         "kind": "user_report",
-        "summary": "The user reported the review and identified the rule to correct."
+        "summary": "The user reported the review and named the rule to correct."
       }
     ],
     "episode": { "id": "conversation-123:review-receipts", "phase": "review" }
@@ -142,193 +183,136 @@ Contract example with a task ID placeholder and illustrative content:
 }
 ```
 
-`work` fields:
+- `day`: the local day of the fact, not the day of the recording. An `occurredAt` on the record must fall on this day.
+- `summary`: a factual sentence of up to 280 characters.
+- `outcome`: `planned`, `advanced`, `delivered`, `blocked` or `cancelled`.
+- `actor`: `human`, `agent`, `joint` or `unknown`. `human` and `joint` need evidence of kind `human_message` or `user_report`.
+- `evidence`: 1 to 20 observations with a stable `id`, a `kind` (`human_message`, `agent_message`, `tool_result`, `user_report`) and a short `summary`. `sourceId` and either `occurredAt` or `day` are optional. An `id` never changes its content. These are reports of the agent, not proof.
+- `episode`: optional, with an `id` and a `phase` (`definition`, `review`, `decision`, `validation`, `execution`, `other`). The same `id` on the same task and day replaces the whole earlier summary. Its optional `window` holds observed conversation times and never counts as human time.
 
-- `day`: the factual local day, rather than the recording date; no invented time is required. If the event's `occurredAt` is explicitly supplied, it must match this day in the configured time zone.
-- `summary`: a factual statement of up to 280 characters, supported by evidence. It does not replace the detailed note.
-- `outcome`: `planned`, `advanced`, `delivered`, `blocked`, or `cancelled`. The `completed`, `blocked`, and `cancelled` events require a matching outcome.
-- `actor`: `human`, `agent`, `joint`, or `unknown`. Human or joint attribution requires `human_message` or `user_report` evidence; a command result alone does not prove human participation.
-- `evidence`: 1 to 20 observations with a stable `id`, a `kind` (`human_message`, `agent_message`, `tool_result`, `user_report`), and a short `summary`. These are structured reports from the agent, not independent certification. Supply `sourceId` only when the original identifier is known. An observation may include `occurredAt` with an offset, only `day`, or neither when its original time is unknown; never both.
-- `episode`: a stable identifier and a `phase` (`definition`, `review`, `decision`, `validation`, `execution`, `other`). The optional `window: {startedAt, endedAt}` describes observed conversation times only. **It is not measured human duration and does not generate hours.**
+| `kind`                                                                  | Use                                                                                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `started`, `progressed`, `decided`, `blocked`, `completed`, `cancelled` | Real steps of the work. `completed` needs the outcome `delivered`, and `blocked` and `cancelled` need their own outcome. |
+| `work_recorded`                                                         | A fact that does not change the status. It needs `work` and also accepts closed tasks.                                   |
+| `historical_note`                                                       | An older fact with its original time.                                                                                    |
+| `references_added`                                                      | More links on the task.                                                                                                  |
+| `context_changed`                                                       | Another context, in `context`, with the reason in `note`.                                                                |
+| `effort`                                                                | A time record, in `effort`. For estimates, use `wid_estimate_day`.                                                       |
+| `corrected`                                                             | Replaces the `work` or `effort` of the record in `correctsEventId`.                                                      |
 
-The same `episode.id` on the same task/day revises that episode's entire summary: send a complete snapshot rather than a fragment. Independent facts use different episodes. Without an episode, equivalent statements are consolidated in the summary; all events remain in the audit history. An `evidence.id` already used on a task cannot receive different content, including across agents: record a new observation and preserve the original. `work_recorded` does not change the task's current state or references; links supplied on this event belong to the fact.
+Records are never edited or deleted. A correction is a new record, and each record accepts one correction. Later changes of a total are new time records.
 
-To correct a structured fact, use `kind: "corrected"`, `correctsEventId`, and a replacement `work` block with the correct day and evidence. A note without `work` does not silently replace the structure or day. Effort-only corrections preserve the fact. Administrative audit corrections do not become accomplishments. Older records without `work` remain accessible with text faithful to the original event, labeled as legacy with unknown attribution; no evidence is invented for them. Neutral legacy historical notes are not classified as progress merely because the task is currently completed.
+### Add a past fact
 
-`wid_report_day` and `GET /api/day/:day` add `digest`; `GET /api/tasks/:id` includes summaries by day. Queries remain filtered by context. Administrative events and estimates do not become accomplishments in the summary. Existing time estimation remains separate: no `work` block accepts `effort`, and `wid_estimate_day` does not gain an automatic estimator in this version. The connected agent provides the summary, without requiring another AI provider or key in the local service.
-
-## How hours are calculated
-
-Each time record is a **cumulative total for that task, day, and category**. Updating an estimate from 40 to 60 minutes results in **60**, not 100. A new revision has a different idempotency key; resending the same command uses the same key and does not duplicate the record.
-
-Categories:
-
-| Category          | Meaning                                                                           |
-| ----------------- | --------------------------------------------------------------------------------- |
-| `human_estimated` | Estimated human total for the task/day; requires a basis and confidence.          |
-| `human_measured`  | Measured human total or a total explicitly reported by the user for the task/day. |
-| `agent_run`       | Total agent execution time; excluded from human hours.                            |
-| `wait`            | Total waiting or job time; excluded from human hours.                             |
-
-For each task/day, the human total is the **greater of measured and estimated time**. The estimated portion of the report is the positive difference between the total estimate and the measurement. Example: a 90-minute estimate with 30 measured minutes yields 90 human minutes: 30 measured + 60 estimated. If only an additional portion is estimated, submit the entire total as the estimate, including what was already measured.
-
-The agent should read the daily report before revising an estimate, account for other sessions, and provide the estimation basis and confidence. Elapsed time between messages, inactivity, delegated execution, and waiting do not equal human work. When the conversation provides insufficient evidence, time remains unknown.
-
-The month sums daily totals by task. **This is recorded time with partial coverage**, not a declaration of a complete working schedule. Days without evidence do not mean no work occurred. WID warns about days above 24 hours; overlaps between tasks still need review below that limit. The MVP has no timer or presence detector.
-
-```sh
-wid report 2026-11
-```
-
-## Dynamic contexts
-
-The header selector sets the work context for all navigation. Tasks, counts, history, daily/monthly hours, detail pages, and exports follow the selection. The choice is stored in the URL and remembered by the browser; internal links preserve scope, including in another tab. `All contexts` is an explicit option. A context without tasks stays empty, without silently broadening the query. Changing context on a task page opens the new group's task list. The detail API also checks the context and does not return data from another group.
-
-Time zone and agent activation remain global. GitHub, Azure DevOps, Slack, and other tools are references on individual tasks; there is no global tool configuration. The dashboard context filters the view; each agent still chooses and sends its task's context through MCP.
-
-The agent decides each task's context, separately from company and project. **There is no fixed catalog or mandatory registry.** `MAG`, `POLLARIS`, `SEDUCAO`, and `OUTROS` are examples; `Research / Client A` or any other name is also valid.
-
-Before creating a task, the agent consults `wid_list_contexts` to reuse a name when appropriate and explicitly sends `context` in `wid_create_task`. A new name creates the group through that record. The dashboard builds its group list dynamically, groups tasks, and filters activity and daily/monthly hours. Comparison ignores case, accents, and repeated spaces; the readable name is preserved.
+`historical_note` works on a task in any status and does not change it. `occurredAt` is required, with the original time and its UTC offset. The note appears on its original day, and its links belong to the note. It does not accept `effort` or `context`.
 
 ```json
 {
-  "title": "Review the authentication flow",
-  "context": "Research / Client A",
-  "project": "Portal",
-  "idempotencyKey": "session-123:auth-intention"
-}
-```
-
-Legacy tasks without a context appear under `OUTROS`. The agent can classify them or correct a group without duplicating the task:
-
-```json
-{
-  "taskId": "existing task UUID",
-  "kind": "context_changed",
-  "context": "Research / Client A",
-  "note": "Classification established for this work.",
-  "idempotencyKey": "session-123:classify-auth"
-}
-```
-
-This change is recorded in the history with the previous and new contexts. **The task's entire history and time are grouped under its current context.** For a group's queries, send `context` to `wid_list_tasks`, `wid_report_day`, and `wid_report_month`; omit it for the overall view. MCP and global instructions make this choice explicit. The API still accepts older clients without the field, using `OUTROS`; this is compatibility behavior, not a catalog restriction.
-
-## MCP
-
-### Follow a task
-
-A task title opens `/task/{id}`: intention, state, full history, hours by day, and references to the original systems. The URL supports direct navigation and reloads. The dashboard is for tracking; the agent records work through MCP.
-
-The `references` field is available on creation. Use real links when known:
-
-```json
-{
-  "title": "Review receipts",
-  "context": "Client A",
-  "note": "Validate the requested behavior and record the results.",
-  "references": [
-    { "label": "Receipts issue", "url": "https://github.com/organizacao/projeto/issues/123" }
-  ],
-  "idempotencyKey": "session-123:receipts"
-}
-```
-
-To add links later, `wid_record_event` accepts `kind: "references_added"`, `taskId`, `references: [{label, url}]`, `note`, and `idempotencyKey`. The change is audited and does not duplicate the task. Repeated URLs are consolidated, and a task accepts up to 20 references. The dashboard recognizes Azure DevOps, GitHub, and Slack links; other destinations use the reference label. WID does not query these services or send messages when opening their links.
-
-| Tool                | Use                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `wid_list_tasks`    | Find/reuse tasks and inspect their history.                                                                                     |
-| `wid_list_contexts` | List dynamic context names and task counts to reuse a name or choose another.                                                   |
-| `wid_create_task`   | Record the intention to work.                                                                                                   |
-| `wid_record_event`  | Record progress, decisions, blockers, delivery, time, corrections, `context_changed`, `references_added`, or `historical_note`. |
-| `wid_estimate_day`  | Revise a task/day's estimated human total, with a basis and confidence.                                                         |
-| `wid_report_day`    | Query hours by task and daily coverage.                                                                                         |
-| `wid_report_month`  | Query the monthly total, measured/estimated portions, and gaps.                                                                 |
-
-`wid_estimate_day` example:
-
-```json
-{
-  "taskId": "UUID returned by wid_create_task",
-  "day": "2026-11-25",
-  "minutes": 45,
-  "basis": "Active discussion and review of the flow. Build time excluded; no precise measurement of the start.",
-  "confidence": "low",
-  "idempotencyKey": "session-123:task-456:2026-11-25:estimate-v1",
-  "sessionId": "session-123"
-}
-```
-
-The stdio transport starts the local server when needed, using the owned Windows startup task when installed; only the backend opens the embedded database. On a transport failure it recovers once and retries the exact request, preserving its idempotency key. Application errors are not retried. Other clients can use `http://127.0.0.1:4318/mcp/{agent}` with the corresponding agent enabled: `codex`, `claude`, `cursor`, `copilot`, `gemini`, or `opencode`. The service does not listen on the external network.
-
-MCP provides usage instructions, but **the agent must follow them**. The initial version does not intercept every conversation or guarantee recording by every client. The Claude hook is a reminder rather than a transcript collector or time meter. Cloud clients cannot reach this localhost.
-
-## Historical notes
-
-To add an older fact to an existing task without changing its current state, use `wid_record_event` with `kind: "historical_note"`. It works on planned, active, blocked, completed, and cancelled tasks. `occurredAt` is required with the original timestamp and an explicit offset; `recordedAt` remains the actual recording time. The note appears in history and daily/monthly coverage on its original date, even when records arrive out of order.
-
-```json
-{
-  "taskId": "existing task UUID",
+  "taskId": "UUID of the task",
   "kind": "historical_note",
-  "note": "Validation performed during the period, according to the recorded reference. Human duration unknown.",
+  "note": "Validation done in this period, according to the linked record. Duration unknown.",
   "occurredAt": "2026-11-03T10:00:00-03:00",
   "references": [{ "label": "Record source", "url": "https://example.com/evidence" }],
   "idempotencyKey": "history:task-id:2026-11-03:validation"
 }
 ```
 
-Do not send `effort`, `context`, or `correctsEventId` on this note. It uses the task's context; historical references belong to the event and do not replace the task's current links. Time, when supported by evidence, uses separate effort records. Without duration evidence, time remains unknown. Repeating an idempotency key with identical content returns the same event; different content under the same key is rejected. Ordinary lifecycle events continue to use recording order and do not replay state through `occurredAt`.
-
 ## Agent configuration
 
-WID modifies only its own entry and marked blocks. A `wid` entry from another installation produces a conflict instead of being overwritten.
+| Agent                                                                                                                      | MCP entry                                                       | Instructions                          |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------- |
+| [Codex](https://developers.openai.com/codex/mcp)                                                                           | `$CODEX_HOME/config.toml` or `~/.codex/config.toml`             | Marked block in `AGENTS.md` there     |
+| [Claude Code](https://code.claude.com/docs/en/mcp)                                                                         | `~/.claude.json`                                                | Marked block in `~/.claude/CLAUDE.md` |
+| [Cursor](https://cursor.com/docs/mcp)                                                                                      | `~/.cursor/mcp.json`                                            | From MCP                              |
+| [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) CLI and harness | `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` | From MCP                              |
+| [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)                                                                 | `~/.gemini/settings.json`                                       | From MCP                              |
+| [OpenCode 2](https://opencode.ai/docs/mcp-servers/)                                                                        | `~/.config/opencode/opencode.json`, or `.jsonc` when it exists  | From MCP                              |
 
-| Agent          | MCP                                                             | Instructions                                                                                                             |
-| -------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Codex          | `$CODEX_HOME/config.toml` or `~/.codex/config.toml`             | Marked block in the global `AGENTS.md`.                                                                                  |
-| Claude Code    | `~/.claude.json`                                                | Marked block in `~/.claude/CLAUDE.md`.                                                                                   |
-| Cursor         | `~/.cursor/mcp.json`                                            | Instructions provided by MCP itself.                                                                                     |
-| GitHub Copilot | `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` | MCP instructions. Copilot CLI and the VS Code Copilot harness; does not configure the editor profile's older MCP format. |
-| Gemini CLI     | `~/.gemini/settings.json`                                       | MCP instructions.                                                                                                        |
-| OpenCode 2     | `~/.config/opencode/opencode.json` or an existing `.jsonc` file | MCP instructions; entry in `mcp.servers`. The legacy format is not migrated.                                             |
-
-JSON adapters preserve JSONC comments and other server settings. Client configuration is validated using temporary directories, and the MCP protocol is tested locally; execution within each application depends on its installation, permissions, and policies. Detection uses directories/settings, executables, and the VS Code Copilot extension, without scanning conversations. New agents are never enabled automatically.
-
-Formats were checked against the [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), and [OpenCode](https://opencode.ai/docs/mcp-servers/) documentation. SVG logos identify clients; their source and license are in `ui/public/agents/`.
-
-```sh
-wid agent codex --disable
-wid agent copilot
-wid agent gemini
-wid agent opencode
-wid hook-install claude
-wid hook-install claude --disable
-```
-
-Disabling Claude also removes this installation's hook. The hook never records raw prompts. Commands use the absolute paths to Node and the installation; if you move or reinstall at another path, disable the old installation and enable the new one.
+WID keeps comments and other settings, and refuses to replace a `wid` entry of another installation. `wid agent <id> --disable` removes only what WID added. The entries hold full paths, so turn the agents off and on again when WID moves to another folder. With the npm package, `wid hook-install claude` adds an optional reminder at the start of each Claude Code session.
 
 ## Data and privacy
 
-The default directory is `%LOCALAPPDATA%/wid` on Windows and `~/.local/share/wid` on other platforms. It contains `settings.json`, the `postgres/` database, and a lock for the active process. Change it with `WID_DATA_DIR` or `--data-dir` (use the same directory for commands and agents).
+The data folder is `%LOCALAPPDATA%\wid` on Windows and `~/.local/share/wid` on other systems. `WID_DATA_DIR` or `--data-dir` sets another one, which must be the same for the server and the agents.
 
-- No external telemetry, conversation import, screenshots, or automatic uploads. Windows socket snapshots and local request counters stay in separate owner-restricted files.
-- Record work summaries, never complete prompts, credentials, or sensitive data.
-- The database and configuration files are local; protect access to your account and disk. There is no application-level encryption or authentication between processes on the same user/machine.
-- HTTP restricts host and origin to localhost and requires a dedicated header for API mutations. External sites receive no CORS access.
-- Corrections append events and preserve originals. To correct time, provide `correctsEventId`, category, day, and the corrected total. Each original allows one correction; later total revisions use new time events.
-- JSON export is available in the dashboard. JSON import and restoration are outside the MVP.
-- For a recoverable backup of the embedded database, stop WID and copy its data directory. Do not copy an embedded database while it is in use.
+| Name                                           | Content                                                                                                        |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `journal.sqlite`                               | Tasks and their history.                                                                                       |
+| `backups`                                      | Daily copies of the journal.                                                                                   |
+| `postgres-before-0.12`                         | The journal of versions before 0.12, kept after the update.                                                    |
+| `settings.json`, `journal.key`                 | Settings, and the key for local programs.                                                                      |
+| `ai-history.sqlite`, `ai-history-reviews.json` | Counts and findings from conversation files, while reading is on.                                              |
+| `network`                                      | Network data, with Windows permissions for your account only.                                                  |
+| `logs`                                         | Starts, stops and errors, without conversation content. Up to three files of 256 KiB for each kind of process. |
 
-### External PostgreSQL (optional)
+- WID sends none of your data. The only connection to the internet comes from the Windows service, which gets new versions from GitHub.
+- An agent sends what it reads from WID to its model provider, like the rest of its conversation.
+- WID refuses a record that contains what looks like a credential. Agents are told to record summaries, never prompts, transcripts or sensitive data.
+- WID does not encrypt its files. Programs that run under your account can read them.
+- **Settings → Export** saves tasks, records, sources, dates and time as JSON. WID cannot import this file.
 
-Set `WID_DATABASE_URL` in the server process environment, pointing to a **database dedicated to WID**, and run `wid start`. The schema uses `wid_*` tables. WID does not create a database/user on the server and does not store the connection string in agent configuration or exports.
+On Windows, only your account, the Windows service and administrators can open the default data folder. WID checks this when it starts. A folder that you chose keeps its own permissions.
 
-This mode uses the `pg` adapter. The default local flow is tested with embedded PostgreSQL; validate connectivity and permissions in your environment before using an external server. Changing engines does not migrate data automatically.
+### Local access
+
+WID listens only on `127.0.0.1` and refuses requests from other sites.
+
+- **Browser:** the dashboard opens a session of 30 minutes and renews it by itself. On Windows, WID opens it only for a browser of your Windows account and session. On other systems, any browser on the computer can open it.
+- **Agents over stdio**, the default: they read the local key by themselves and start WID when it is not running. Before they send anything, they check that the program on the port holds the same key.
+- **Programs that use the address:** send the key that `wid access` prints, as `Authorization: Bearer <key>`. The MCP address is `http://127.0.0.1:4318/mcp/{agent}`, with `codex`, `claude`, `cursor`, `copilot`, `gemini` or `opencode`. The agent must be turned on.
+
+Cloud agents cannot reach this address.
+
+### Journal, copies and recovery
+
+The journal is one SQLite file. WID copies it to `backups` when it starts and every two hours if something changed. It keeps one copy per day, for the last seven days with changes. If the journal file is damaged or missing, WID sets aside what is left of it, restores the newest sound copy and shows this in the dashboard. Without a sound copy, it keeps the damaged file, reports the error and does not start.
+
+To keep a copy somewhere else, take a file from `backups`. `journal.sqlite` can be incomplete while WID runs.
+
+Versions before 0.12 kept the journal in an embedded PostgreSQL. The first start of 0.12 copies it to SQLite, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original and tries again at the next start. A small file named `postgres` stops older versions from opening the outdated journal.
+
+To return to a version before 0.12:
+
+1. Stop WID and remove version 0.12.
+2. Move `journal.sqlite` and the `backups` folder out of the data folder, and keep them.
+3. Delete the file `postgres` and rename the folder `postgres-before-0.12` to `postgres`.
+4. Install the older version. It shows the journal as it was before the update.
+
+The next update to 0.12 copies that journal again. What 0.12 recorded before is only in the files that you moved.
+
+### External PostgreSQL
+
+To use your own PostgreSQL, set `WID_DATABASE_URL` in the environment of the server. Use a database only for WID, which creates `wid_*` tables in it. WID does not store the address, back up this database or move records between the two, and `wid autostart` is not available with it. The tests run the same SQL on embedded PostgreSQL, not on an external server.
+
+## Run and update
+
+With the Windows installer, the service starts WID when you sign in and checks it every five seconds. Three minutes after it starts and then every four hours, it looks for a new signed version.
+
+With npm on Windows, a scheduled task of your account, with limited privileges, does the same without the updates:
+
+```sh
+wid autostart install
+wid autostart status
+```
+
+The task starts at logon and again every minute if it ended. `repair` adds this recovery to an older task, and `remove` stops WID and removes the task. On other systems, use your own process manager with `wid start`.
+
+`wid stop` keeps WID stopped until `wid start`, also with the service or the task. `wid status` shows the address, the state, the data folder and the logs. `wid --help` lists the commands.
+
+To update the npm package:
+
+```sh
+wid stop
+npm install -g --prefer-online https://github.com/natharuc/wid/releases/latest/download/wid.tgz
+wid start --background
+# Only if you use the scheduled task:
+wid autostart install
+```
+
+An agent also starts WID when it is not running. If that agent runs inside an app that Windows isolates, such as the Claude desktop app, the files that WID then creates are visible only to that app. Use the scheduled task or the Windows installer to avoid this.
+
+After an update from a version before 0.12, open new sessions of your agents. Older sessions do not send the local key.
 
 ## Development
-
-The primary local checkout is `C:\nac\wid`. The original brand kit is in `brand/`: an SVG logo for each theme, the symbol, and web/application icons. Dashboard SVGs are imported directly from the master files; `ui/public` contains prepared favicon and application icon files served at stable URLs. Do not redraw or change the assets' proportions. The manifest declares the application identity; this version does not provide offline caching.
 
 ```sh
 git clone https://github.com/natharuc/wid.git
@@ -337,37 +321,32 @@ npm install
 npm run typecheck
 npm test
 npm run build
-npm start
+node bin/wid.mjs start --data-dir .wid
 ```
 
-`npm install` runs the build through `prepare`. If PATH exceeds the Windows `cmd.exe` limit, use a terminal with a shorter PATH or `npm --script-shell pwsh install` / `npm --script-shell pwsh run build`.
-
-Structure:
+`npm install` also builds. `--data-dir .wid` keeps your own journal out of the way. If WID already runs on this computer, set another `port` in `.wid/settings.json`. `npm run build:site` builds the [public page](https://natharuc.github.io/wid/) in `artifacts/site`. If PATH is too long for `cmd.exe`, add `--script-shell pwsh` to the npm commands.
 
 ```text
-src/domain/           contracts, validation, states, and time accounting
-src/application/      use cases and the persistence port
-src/infrastructure/   PostgreSQL, settings, and agent integration
-src/interface/        HTTP, MCP, and stdio
-ui/                   React + DaisyUI + Tailwind dashboard
-tests/                domain, real embedded database, HTTP/MCP, and isolated configuration
+src/domain/           rules of records, time, contexts and detection
+src/application/      use cases and the storage interface
+src/infrastructure/   SQLite, PostgreSQL, settings, agents, conversation files, Windows
+src/interface/        HTTP, MCP and commands
+ui/                   dashboard, with React, DaisyUI and Tailwind
+site/                 public page
+native/               Windows service and runtime, in C#
+packaging/windows/    installer and signing
+brand/                logo files, current version in 05-check
 ```
 
-The domain has no knowledge of HTTP, MCP, the web interface, or the database. The application service depends on the `WorkStore` port; infrastructure implements it. Interfaces use the same use cases. Transactions keep tasks, events, and idempotency atomic; immutable events accompany the current projection.
+The domain does not know HTTP, MCP, the dashboard or the database. [AGENTS.md](AGENTS.md) has the rules for contributors, and [Windows installation and releases](packaging/windows/README.md) explains the installer.
 
-## Next steps
+## Limits
 
-Publication to the npm registry; authenticated read connectors for GitHub/Azure DevOps; an explicit human timer; more agents and documented hooks; pagination, filters, and user-declared coverage; export import and recovery.
-
-## Implementation references
-
-- [DaisyUI with Vite](https://daisyui.com/docs/install/vite/) and [built-in themes](https://daisyui.com/docs/themes/).
-- [MCP TypeScript SDK](https://ts.sdk.modelcontextprotocol.io/server) and [local and HTTP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
-- [Codex MCP](https://developers.openai.com/codex/mcp) and [AGENTS.md instructions](https://developers.openai.com/codex/guides/agents-md).
-- [Claude Code MCP](https://code.claude.com/docs/en/mcp) and [hooks](https://code.claude.com/docs/en/hooks).
-- [Cursor MCP](https://cursor.com/docs/mcp).
-- [Windows Scheduled Task settings](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasksettingsset) and [current-user principals](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal).
+- The journal contains only what agents recorded. It is not a complete list of your work or a timesheet.
+- AI usage covers only the files of the four agents on this computer. Chats in the browser and cloud sessions are not counted.
+- Automatic start, prompt checks and network data need Windows. The automated tests run on Windows.
+- WID does not synchronize with GitHub, Azure DevOps or Slack.
 
 ## License
 
-MIT.
+[MIT](LICENSE). The agent logos have [their own source and license](ui/public/agents/README.md).

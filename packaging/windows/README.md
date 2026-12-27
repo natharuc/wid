@@ -4,20 +4,25 @@ The x64 MSI installs WID in Program Files and registers the **WID** Windows serv
 
 ## Build and validate
 
-Use Windows with Node.js 22 or later, the .NET Framework compiler, WiX CLI 6.0.2 and its Util extension.
+Use Windows with Node.js 22.13 or later, the .NET Framework compiler, WiX CLI 6.0.2 and its Util extension.
 
 ```powershell
 npm ci --ignore-scripts
 npm run typecheck
 npm test
-npm run build
 dotnet tool install --global wix --version 6.0.2
 wix extension add --global WixToolset.Util.wixext/6.0.2
 ./packaging/windows/Build-Msi.ps1
 ./packaging/windows/Test-Msi.ps1 -MsiPath ./artifacts/windows/wid-windows-x64.msi
 ```
 
-GitHub Actions runs the checks and uploads the MSI as a build artifact. The unsigned artifact is for validation and has automatic updates disabled.
+`Build-Msi.ps1` compiles the server and the pages from the current sources. The MSI contains the `node.exe` that is first on PATH, which must be an official release. `Test-Msi.ps1` extracts the package and starts its server with temporary data, including a journal of an earlier version. Both scripts stop when they find files of an earlier build: delete `artifacts/windows` first.
+
+GitHub Actions runs the checks and uploads the MSI as a build artifact. An MSI built this way, there or on your computer, is unsigned and has automatic updates disabled. To install a local build that later updates itself to a newer signed release, pass the publisher fingerprint:
+
+```powershell
+./packaging/windows/Build-Msi.ps1 -PublisherSha256 3B0DE00FB792844783D3455D29228869C6F2992A64545C17D459826E078AABA6
+```
 
 ## First installation
 
@@ -37,12 +42,18 @@ if ($signer -ne $expected) {
 }
 ```
 
-Start the signed MSI as the Windows account that owns the journal and accept Windows elevation. During a migration, stop the old WID Scheduled Task and its worker so the Windows service can open the same journal. If you stopped WID explicitly, run the installed `runtime/node.exe app/dist/server/cli.js service-resume` as the journal owner. Verify `Get-Service WID` and `http://127.0.0.1:4318/health` before removing the old scheduled task. The package preserves the journal directory and the local service port.
+Start the signed MSI as the Windows account that owns the journal and accept Windows elevation. During a migration, stop the old WID Scheduled Task and its worker so the Windows service can open the same journal. If you stopped WID explicitly, run the installed `runtime/node.exe app/dist/server/cli.js service-resume` as the journal owner. Verify `Get-Service WID` and `http://127.0.0.1:4318/health` before removing the old scheduled task. The package preserves the journal directory and the local service port. It does not add a `wid` command. The [README](../../README.md#windows) has a PowerShell function for it.
 
 Run the installed `runtime/node.exe app/dist/server/cli.js service-migrate-agents` as the journal owner to point existing WID MCP clients at the installed runtime. The command converts WID prompt protection hooks to MCP tool hooks in supported Codex and Claude Code versions. Reconnect the clients so they load the new executable and hook configuration. Codex may ask you to review the changed hook.
+
+## Updating from a version before 0.12
+
+The first start of 0.12 copies the journal from the embedded PostgreSQL to `journal.sqlite`, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original and tries again at the next start. The MSI does not install an older version over a newer one. To return to one, remove WID first and follow [Journal, copies and recovery](../../README.md#journal-copies-and-recovery).
+
+The service now asks local programs for a key. Restart the agent sessions that were open during the update, because their MCP process does not send it.
 
 ## Signed releases and updates
 
 Configure the `windows-release` GitHub Actions environment for `natharuc/wid`. Put the WID code-signing PFX in the base64-encoded `WID_SIGNING_PFX` secret and its password in `WID_SIGNING_PASSWORD`. The release job checks the tag against `package.json` and the signing key against the public certificate. It then builds the MSI with the certificate fingerprint, signs and verifies it with Authenticode, and publishes it to the matching GitHub Release. Verification of a self-signed release temporarily trusts the pinned public certificate on the isolated release runner.
 
-A signed build checks the repository for the latest stable tag after three minutes and then every four hours. Before invoking Windows Installer unattended, it checks the MSI's certificate fingerprint, trust status, product version, and upgrade code. Installer updates preserve the original owner's identity and journal. Publisher certificate rotation requires a new trusted MSI installed by an administrator.
+A signed build checks the repository for the latest stable tag after three minutes and then every four hours. Before invoking Windows Installer unattended, it checks the MSI's certificate fingerprint, trust status, product version, and upgrade code. Updates therefore need the imported publisher certificate. Installer updates preserve the original owner's identity and journal. Publisher certificate rotation requires a new trusted MSI installed by an administrator.
