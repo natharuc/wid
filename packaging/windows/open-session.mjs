@@ -35,7 +35,25 @@ async function open() {
   return { client, call, processId: transport.pid };
 }
 
+// An agent goes on with the tools that it got, so the new version must accept what they allow.
+function refused(before, after, path) {
+  if (!after) return [`${path} is gone`];
+  const found = [];
+  if (after.type && after.type !== before.type) found.push(`${path} has another type`);
+  for (const value of (after.enum && before.enum) || [])
+    if (!after.enum.includes(value)) found.push(`${path} refuses ${value}`);
+  for (const name of after.required ?? [])
+    if (!before.required?.includes(name)) found.push(`${path} now needs ${name}`);
+  for (const [name, value] of Object.entries(before.properties ?? {}))
+    found.push(...refused(value, after.properties?.[name], `${path}.${name}`));
+  if (before.items) found.push(...refused(before.items, after.items, `${path}[]`));
+  return found;
+}
+const inputs = async (client) =>
+  new Map((await client.listTools()).tools.map(({ name, inputSchema }) => [name, inputSchema]));
+
 const { client, call, processId } = await open();
+const before = await inputs(client);
 const { task } = await call('wid_create_task', {
   title: 'Keep WID through an update',
   context: 'Update test',
@@ -106,5 +124,9 @@ const stored = await call('wid_get_task', { taskId: task.id });
 if (stored.records !== records)
   failures.push(`${records} records answered, ${stored.records} kept`);
 await client.close();
+const later = await open();
+const after = await inputs(later.client);
+for (const [name, input] of before) failures.push(...refused(input, after.get(name), name));
+await later.client.close();
 console.log(JSON.stringify({ processId, records, conversations, longestMs, failures }));
 process.exit();

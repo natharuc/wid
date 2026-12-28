@@ -351,7 +351,7 @@ wid autostart install
 
 An agent also starts WID when it is not running. If that agent runs inside an app that Windows isolates, such as the Claude desktop app, the files that WID then creates are visible only to that app. Use the scheduled task or the Windows installer to avoid this.
 
-Open agent sessions keep WID through an update from 0.14 or later. After an update from an earlier version, close them and open them again.
+Open agent sessions go on working through an update from 0.14 or later. WID is away for a few seconds, and a call that comes meanwhile waits for it. After an update from an earlier version, close these sessions and open them again.
 
 ### Remove WID
 
