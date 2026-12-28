@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -39,7 +40,7 @@ export async function runStdio(
   // Only these get the network owner key. Every other call carries the journal key.
   let networkTools = new Set<string>();
   // What the agent got last, and the version of the service that gave it.
-  let known: { tools?: string; version?: string } = {};
+  let known: { tools?: Tool[]; version?: string } = {};
 
   async function recover(failedGeneration: number) {
     if (failedGeneration !== generation) return;
@@ -136,13 +137,13 @@ export async function runStdio(
   async function announceTools(version: string) {
     const { tools } = known;
     known = { tools, version };
-    if (JSON.stringify((await currentTools()).tools) !== tools) await server.sendToolListChanged();
+    const current = (await currentTools()).tools;
+    if (!isDeepStrictEqual(plain(current), plain(tools))) await server.sendToolListChanged();
   }
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const { tools, version } = await currentTools();
-    known = { tools: JSON.stringify(tools), version };
-    return { tools };
+    known = await currentTools();
+    return { tools: known.tools };
   });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const request = { name: params.name, arguments: params.arguments };
@@ -179,6 +180,9 @@ async function ownTools(directory: string, agent: AgentId) {
   await client.connect(near);
   return client;
 }
+
+// Only what JSON can say about a value.
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 class ServiceError extends Error {}
 

@@ -251,7 +251,11 @@ async function session() {
 test('one stdio bridge recovers a stopped backend with concurrent requests and idempotent writes', async () => {
   const current = await session();
   const { client, transport, url, directory } = current;
+  let changes = 0;
+  client.setNotificationHandler(ToolListChangedNotificationSchema, () => void changes++);
   try {
+    // The service still starts, so this list comes from the program itself.
+    assert.ok((await client.listTools()).tools.some(({ name }) => name === 'wid_create_task'));
     const created = decode<{ task: { id: number }; event: { id: number } }>(
       await client.callTool({
         name: 'wid_create_task',
@@ -304,6 +308,7 @@ test('one stdio bridge recovers a stopped backend with concurrent requests and i
       [firstEvent.id],
     );
     assert.equal(transport.pid, bridgePid);
+    assert.equal(changes, 0, 'The service has the same tools.');
   } finally {
     await current.close();
   }
