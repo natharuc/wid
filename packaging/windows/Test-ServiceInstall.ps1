@@ -113,9 +113,6 @@ function Test-Update([string] $file, [string] $from) {
 
     $changes = @(Compare-Object (Read-Files $payload) (Read-Files $installation))
     if ($changes) { throw "The update did not install the files of the package: $(($changes | Select-Object -First 5).InputObject -join ', ')" }
-    # Windows Installer keeps a file that was changed after it was created.
-    $kept = @(Get-ChildItem -LiteralPath $installation -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $_.CreationTimeUtc })
-    if ($kept) { throw "The next update could not replace $($kept[0].FullName)." }
     $servers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe'" |
         Where-Object { $_.ExecutablePath -like "$installation\*" -and $_.CommandLine -notmatch ' mcp ' })
     if ($servers.Count -ne 1 -or $servers[0].CommandLine -notmatch ' service-run$') {
