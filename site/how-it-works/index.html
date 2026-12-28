@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="en" data-theme="corporate" class="scroll-smooth motion-reduce:scroll-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <script src="../theme.js"></script>
+    <title>How WID works</title>
+    <meta
+      name="description"
+      content="How AI agents learn about WID, what they record, what WID finds by itself, how it updates itself and where your data stays."
+    />
+    <link rel="canonical" href="https://natharuc.github.io/wid/how-it-works/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://natharuc.github.io/wid/how-it-works/" />
+    <meta property="og:title" content="How WID works" />
+    <meta
+      property="og:description"
+      content="The agents write, and you read. WID brings the AI use of your whole computer into one place."
+    />
+    <meta property="og:image" content="https://natharuc.github.io/wid/social.png" />
+    <meta property="og:image:alt" content="The WID logo and the question: What did I do today?" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#1A1A1A" />
+    <link rel="icon" href="../../ui/public/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../../ui/public/apple-touch-icon.png" />
+    <link rel="stylesheet" href="../../ui/framework.css" />
+  </head>
+  <body class="bg-base-100 text-base-content antialiased">
+    <a
+      class="btn btn-sm sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-20 focus:h-9 focus:px-4"
+      href="#content"
+      >Skip to the content</a
+    >
+    <svg class="hidden" aria-hidden="true">
+      <symbol id="arrow-right" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+        <path d="m12 5 7 7-7 7" />
+      </symbol>
+      <symbol id="arrow-down" viewBox="0 0 24 24">
+        <path d="M12 5v14" />
+        <path d="m19 12-7 7-7-7" />
+      </symbol>
+      <symbol id="delivered" viewBox="0 0 24 24">
+        <path d="M21.801 10A10 10 0 1 1 17 3.335" />
+        <path d="m9 11 3 3L22 4" />
+      </symbol>
+      <symbol id="advanced" viewBox="0 0 24 24">
+        <path d="M16 7h6v6" />
+        <path d="m22 7-8.5 8.5-5-5L2 17" />
+      </symbol>
+      <symbol id="blocked" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M4.929 4.929 19.07 19.071" />
+      </symbol>
+    </svg>
+    <header class="mx-auto flex max-w-6xl items-center gap-1 px-5 py-5 sm:px-8">
+      <a class="mr-auto" href="../" aria-label="WID, home page">
+        <img
+          class="h-9 w-auto dark:hidden"
+          src="../../brand/05-check/logo/wid-logo-light.svg"
+          width="85"
+          height="36"
+          alt=""
+        />
+        <img
+          class="hidden h-9 w-auto dark:block"
+          src="../../brand/05-check/logo/wid-logo-dark.svg"
+          width="85"
+          height="36"
+          alt=""
+        />
+      </a>
+      <nav class="flex items-center gap-1 lg:mr-10" aria-label="Site">
+        <a
+          class="btn btn-ghost btn-active btn-sm hidden font-medium sm:inline-flex"
+          href="./"
+          aria-current="page"
+          >How it works</a
+        >
+        <a class="btn btn-ghost btn-sm font-medium" href="../#set-up">Set up</a>
+        <a class="btn btn-ghost btn-sm hidden font-medium sm:inline-flex" href="../#agents"
+          >Agents</a
+        >
+        <a class="btn btn-ghost btn-sm hidden font-medium sm:inline-flex" href="../#privacy"
+          >Privacy</a
+        >
+      </nav>
+      <a
+        class="btn btn-ghost btn-square"
+        href="https://github.com/natharuc/wid"
+        aria-label="WID on GitHub"
+      >
+        <svg class="size-5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"
+          />
+        </svg>
+      </a>
+      <button
+        id="theme"
+        type="button"
+        class="btn btn-ghost btn-square"
+        aria-label="Dark theme"
+        aria-pressed="false"
+      >
+        <svg
+          class="size-5 fill-none stroke-current stroke-2 dark:hidden"
+          viewBox="0 0 24 24"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+          />
+        </svg>
+        <svg
+          class="hidden size-5 fill-none stroke-current stroke-2 dark:block"
+          viewBox="0 0 24 24"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="4" />
+          <path
+            d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+          />
+        </svg>
+      </button>
+    </header>
+    <main id="content">
+      <section class="mx-auto max-w-6xl px-5 pt-14 sm:px-8 lg:pt-20">
+        <div class="grid gap-12 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-end lg:gap-16">
+          <div>
+            <h1
+              class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-6xl leading-[1.02] font-semibold tracking-tight sm:text-7xl lg:text-8xl"
+            >
+              How WID works
+            </h1>
+            <p class="mt-8 max-w-xl text-lg leading-relaxed text-base-content/85 sm:text-xl">
+              WID is made for AI agents. It brings the AI use of your whole computer into one place.
+              The agents write, and you read.
+            </p>
+          </div>
+          <nav aria-label="On this page">
+            <ul class="divide-y divide-base-content/20 border-y border-base-content/20">
+              <li>
+                <a
+                  class="flex items-center justify-between gap-4 py-3 font-medium hover:underline"
+                  href="#agents"
+                  >How an agent learns about WID
+                  <svg
+                    class="size-4 shrink-0 fill-none stroke-current stroke-2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <use href="#arrow-down" /></svg
+                ></a>
+              </li>
+              <li>
+                <a
+                  class="flex items-center justify-between gap-4 py-3 font-medium hover:underline"
+                  href="#conversation"
+                  >What happens in a conversation
+                  <svg
+                    class="size-4 shrink-0 fill-none stroke-current stroke-2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <use href="#arrow-down" /></svg
+                ></a>
+              </li>
+              <li>
+                <a
+                  class="flex items-center justify-between gap-4 py-3 font-medium hover:underline"
+                  href="#found"
+                  >What WID finds without the agent
+                  <svg
+                    class="size-4 shrink-0 fill-none stroke-current stroke-2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <use href="#arrow-down" /></svg
+                ></a>
+              </li>
+              <li>
+                <a
+                  class="flex items-center justify-between gap-4 py-3 font-medium hover:underline"
+                  href="#updates"
+                  >How WID updates itself
+                  <svg
+                    class="size-4 shrink-0 fill-none stroke-current stroke-2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <use href="#arrow-down" /></svg
+                ></a>
+              </li>
+              <li>
+                <a
+                  class="flex items-center justify-between gap-4 py-3 font-medium hover:underline"
+                  href="#data"
+                  >Where the data stays, and the limits
+                  <svg
+                    class="size-4 shrink-0 fill-none stroke-current stroke-2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <use href="#arrow-down" /></svg
+                ></a>
+              </li>
+            </ul>
+          </nav>
+        </div>
+        <figure
+          class="mt-16 lg:mt-24"
+          aria-label="The agents write to WID, and you read it in your browser"
+        >
+          <div
+            class="grid items-center gap-6 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto_minmax(0,1.1fr)] lg:gap-7"
+          >
+            <div class="rounded-xl border border-base-content/20 p-5 sm:p-6">
+              <p class="font-semibold">The agents on your computer</p>
+              <ul class="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 text-sm">
+                <li class="flex items-center gap-3">
+                  <span
+                    class="grid size-8 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                    ><img
+                      class="size-full"
+                      src="../../ui/public/agents/codex.svg"
+                      width="24"
+                      height="24"
+                      alt=""
+                  /></span>
+                  Codex
+                </li>
+                <li class="flex items-center gap-3">
+                  <span
+                    class="grid size-8 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                    ><img
+                      class="size-full"
+                      src="../../ui/public/agents/claude.svg"
+                      width="24"
+                      height="24"
+                      alt=""
+                  /></span>
+                  Claude Code
+                </li>
+                <li class="flex items-center gap-3">
+                  <span
+                    class="grid size-8 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                    ><img
+                      class="size-full"
+                      src="../../ui/public/agents/cursor.svg"
+                      width="24"
+                      height="24"
+                      alt=""
+                  /></span>
+                  Cursor
+                </li>
+                <li class="flex items-center gap-3">
+                  <span
+                    class="grid size-8 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                    ><img
+                      class="size-full"
+                      src="../../ui/public/agents/copilot.svg"
+                      width="24"
+                      height="24"
+                      alt=""
+                  /></span>
+                  GitHub Copilot
+                </li>
+                <li class="flex items-center gap-3">
+                  <span
+                    class="grid size-8 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                    ><img
+                      class="size-full"
+                      src="../../ui/public/agents/gemini.svg"
+                      width="24"
+                      height="24"
+                      alt=""
+                  /></span>
+                  Gemini CLI
+                </li>
+                <li class="flex items-center gap-3">
+                  <span
+                    class="grid size-8 shrink-0 place-items-center rounded-md border border-base-content/15 bg-white p-1"
+                    ><img
+                      class="size-full"
+                      src="../../ui/public/agents/opencode.svg"
+                      width="24"
+                      height="24"
+                      alt=""
+                  /></span>
+                  OpenCode
+                </li>
+              </ul>
+            </div>
+            <p class="flex items-center justify-center gap-3 font-medium lg:flex-col lg:gap-1">
+              they write
+              <svg
+                class="size-10 rotate-90 fill-none stroke-emerald-600 stroke-2 lg:rotate-0 dark:stroke-emerald-400"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <use href="#arrow-right" />
+              </svg>
+            </p>
+            <div class="text-center">
+              <img
+                class="mx-auto h-20 w-auto dark:hidden"
+                src="../../brand/05-check/logo/wid-logo-light.svg"
+                width="189"
+                height="80"
+                alt="WID"
+              />
+              <img
+                class="mx-auto hidden h-20 w-auto dark:block"
+                src="../../brand/05-check/logo/wid-logo-dark.svg"
+                width="189"
+                height="80"
+                alt="WID"
+              />
+              <p class="mt-2 text-sm text-base-content/80">one journal for all of them</p>
+            </div>
+            <p class="flex items-center justify-center gap-3 font-medium lg:flex-col lg:gap-1">
+              you read
+              <svg
+                class="size-10 rotate-90 fill-none stroke-emerald-600 stroke-2 lg:rotate-0 dark:stroke-emerald-400"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <use href="#arrow-right" />
+              </svg>
+            </p>
+            <div class="mockup-browser rounded-xl border border-base-content/20 shadow-xl">
+              <div class="mockup-browser-toolbar">
+                <div class="input">127.0.0.1:4318</div>
+              </div>
+              <div class="border-t border-base-content/20 p-5 sm:p-6">
+                <p class="font-semibold">Your browser</p>
+                <ul class="mt-5 space-y-3 text-sm">
+                  <li class="flex gap-3">
+                    <svg
+                      class="mt-0.5 size-4 shrink-0 fill-none stroke-emerald-600 stroke-2 dark:stroke-emerald-400"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <use href="#delivered" />
+                    </svg>
+                    What was delivered
+                  </li>
+                  <li class="flex gap-3">
+                    <svg
+                      class="mt-0.5 size-4 shrink-0 fill-none stroke-sky-600 stroke-2 dark:stroke-sky-400"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <use href="#advanced" />
+                    </svg>
+                    What advanced
+                  </li>
+                  <li class="flex gap-3">
+                    <svg
+                      class="mt-0.5 size-4 shrink-0 fill-none stroke-amber-600 stroke-2 dark:stroke-amber-400"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <use href="#blocked" />
+                    </svg>
+                    What is blocked
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </figure>
+      </section>
+      <div class="mx-auto mt-24 max-w-6xl px-5 sm:px-8 lg:mt-32">
+        <section
+          id="agents"
+          class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+        >
+          <div class="lg:sticky lg:top-12 lg:self-start">
+            <h2
+              class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+            >
+              How an agent learns about WID
+            </h2>
+            <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+              When WID starts for the first time, it looks for Codex, Claude Code, Cursor, GitHub
+              Copilot, Gemini CLI and OpenCode. It turns on the ones that are installed.
+            </p>
+            <p class="mt-3 max-w-prose leading-relaxed text-base-content/80">
+              An agent that you install later is turned on too. One that you turn off stays off.
+            </p>
+          </div>
+          <div>
+            <p class="max-w-prose text-lg leading-relaxed">
+              Turning on an agent means adding two things to its own configuration. WID leaves the
+              rest of the configuration as it is. Turning the agent off removes both.
+            </p>
+            <h3 class="mt-10 text-xl font-semibold">The tools</h3>
+            <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              An MCP entry named <code class="font-mono text-sm">wid</code>. MCP is a standard for
+              giving tools to agents. With these tools, the agent can create a task, record a result
+              and estimate time.
+            </p>
+            <figure class="mt-5 overflow-hidden rounded-xl border border-base-content/20">
+              <figcaption
+                class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-base-content/20 bg-base-200 px-5 py-3 text-sm"
+              >
+                <code class="font-mono">~/.claude.json</code>
+                <span>Example of Claude Code, shortened</span>
+              </figcaption>
+              <pre
+                class="px-5 py-4 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere sm:text-sm"
+              ><code>"mcpServers": {
+  "wid": {
+    "command": "…\\runtime\\node.exe",
+    "args": ["…\\cli.js", "mcp", …]
+  }
+}</code></pre>
+            </figure>
+            <h3 class="mt-12 text-xl font-semibold">The instructions</h3>
+            <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              A short text. It asks the agent to record the work without being asked, and never to
+              record credentials or the conversation.
+            </p>
+            <figure class="mt-5 overflow-hidden rounded-xl border border-base-content/20">
+              <figcaption
+                class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-base-content/20 bg-base-200 px-5 py-3 text-sm"
+              >
+                <code class="font-mono">~/.claude/CLAUDE.md</code>
+                <span>Example of Claude Code, shortened</span>
+              </figcaption>
+              <pre
+                class="px-5 py-4 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere sm:text-sm"
+              ><code>&lt;!-- wid:begin --&gt;
+## WID: personal work journal
+WID keeps what the user did across conversations and projects. The user only reads it, so record facts through the WID MCP tools without being asked. …
+
+**Find or create the task.** At the first substantive request, look for the task with wid_list_tasks and reuse its ID. …
+
+**Protect the user.** Never record raw prompts, transcripts, credentials or sensitive customer data. …
+&lt;!-- wid:end --&gt;</code></pre>
+            </figure>
+            <p class="mt-4 max-w-prose text-sm leading-relaxed text-base-content/75">
+              Some agents keep this text in a file, as in this example. The others receive it from
+              WID when they connect.
+            </p>
+            <h3 class="mt-12 text-xl font-semibold">The next conversation</h3>
+            <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              An agent reads its configuration when a conversation opens, so a new conversation
+              knows the journal from the start. Conversations that were already open have to be
+              opened again.
+            </p>
+          </div>
+        </section>
+        <section
+          id="conversation"
+          class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+        >
+          <div class="lg:sticky lg:top-12 lg:self-start">
+            <h2
+              class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+            >
+              What happens in a conversation
+            </h2>
+            <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+              You work with your agent as usual, and it writes the journal while it works. The
+              example is invented: the contact form of a small website.
+            </p>
+          </div>
+          <ol class="divide-y divide-base-content/20">
+            <li
+              class="grid grid-cols-[2.25rem_minmax(0,1fr)] pb-10 sm:grid-cols-[4rem_minmax(0,1fr)]"
+            >
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-4xl leading-none font-semibold text-emerald-600 sm:text-5xl sm:leading-none dark:text-emerald-400"
+                aria-hidden="true"
+                >1</span
+              >
+              <div>
+                <h3 class="text-xl font-semibold">You ask</h3>
+                <div class="chat chat-end mt-4">
+                  <p
+                    class="chat-bubble bg-neutral-900 px-5 py-3 leading-relaxed text-white dark:bg-white dark:text-neutral-900"
+                  >
+                    The contact form sends every message twice. Can you fix it?
+                  </p>
+                </div>
+              </div>
+            </li>
+            <li
+              class="grid grid-cols-[2.25rem_minmax(0,1fr)] py-10 sm:grid-cols-[4rem_minmax(0,1fr)]"
+            >
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-4xl leading-none font-semibold text-emerald-600 sm:text-5xl sm:leading-none dark:text-emerald-400"
+                aria-hidden="true"
+                >2</span
+              >
+              <div>
+                <h3 class="text-xl font-semibold">The agent finds the task, or creates it</h3>
+                <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                  It searches the journal first. When no task matches, it creates one.
+                </p>
+                <div
+                  class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-base-content/20 px-5 py-4"
+                >
+                  <span class="font-semibold">Contact form sends messages twice</span>
+                  <span class="text-sm text-base-content/75">Website</span>
+                </div>
+              </div>
+            </li>
+            <li
+              class="grid grid-cols-[2.25rem_minmax(0,1fr)] py-10 sm:grid-cols-[4rem_minmax(0,1fr)]"
+            >
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-4xl leading-none font-semibold text-emerald-600 sm:text-5xl sm:leading-none dark:text-emerald-400"
+                aria-hidden="true"
+                >3</span
+              >
+              <div>
+                <h3 class="text-xl font-semibold">It records results, decisions and blockers</h3>
+                <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                  Each record is one short fact. It says who did it and which evidence supports it.
+                </p>
+                <ul class="mt-5 space-y-4 rounded-xl border border-base-content/20 px-5 py-5">
+                  <li class="flex gap-3">
+                    <svg
+                      class="mt-1 size-4 shrink-0 fill-none stroke-emerald-600 stroke-2 dark:stroke-emerald-400"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <use href="#delivered" />
+                    </svg>
+                    <div>
+                      <p>A double click sent the form twice. It now sends one message.</p>
+                      <p class="text-sm text-base-content/75">
+                        Result of the agent. Evidence: a test of the form.
+                      </p>
+                    </div>
+                  </li>
+                  <li class="flex gap-3">
+                    <svg
+                      class="mt-1 size-4 shrink-0 fill-none stroke-sky-600 stroke-2 dark:stroke-sky-400"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <use href="#advanced" />
+                    </svg>
+                    <div>
+                      <p>The copies that already arrived stay in the mailbox.</p>
+                      <p class="text-sm text-base-content/75">
+                        Your decision. Evidence: your message.
+                      </p>
+                    </div>
+                  </li>
+                  <li class="flex gap-3">
+                    <svg
+                      class="mt-1 size-4 shrink-0 fill-none stroke-amber-600 stroke-2 dark:stroke-amber-400"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <use href="#blocked" />
+                    </svg>
+                    <div>
+                      <p>The new form is not online. The agent has no access to the server.</p>
+                      <p class="text-sm text-base-content/75">
+                        Blocker. Evidence: the answer of the server.
+                      </p>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </li>
+            <li
+              class="grid grid-cols-[2.25rem_minmax(0,1fr)] py-10 sm:grid-cols-[4rem_minmax(0,1fr)]"
+            >
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-4xl leading-none font-semibold text-emerald-600 sm:text-5xl sm:leading-none dark:text-emerald-400"
+                aria-hidden="true"
+                >4</span
+              >
+              <div>
+                <h3 class="text-xl font-semibold">It estimates your time</h3>
+                <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                  The estimate covers your own minutes, never the running time of the agent. It
+                  comes with reasons and a confidence. Without enough evidence, the time stays
+                  unknown.
+                </p>
+                <div class="mt-5 rounded-xl border border-base-content/20 px-5 py-4">
+                  <p><strong>15 minutes</strong>, estimated, medium confidence</p>
+                  <p class="text-sm text-base-content/75">
+                    You described the problem, made one decision and tested the form.
+                  </p>
+                </div>
+              </div>
+            </li>
+            <li
+              class="grid grid-cols-[2.25rem_minmax(0,1fr)] pt-10 sm:grid-cols-[4rem_minmax(0,1fr)]"
+            >
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-4xl leading-none font-semibold text-emerald-600 sm:text-5xl sm:leading-none dark:text-emerald-400"
+                aria-hidden="true"
+                >5</span
+              >
+              <div>
+                <h3 class="text-xl font-semibold">You read it in the dashboard</h3>
+                <p class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+                  The dashboard is a page on your own computer. It shows the day, the open tasks and
+                  the time. If a record is wrong, tell the agent, and it adds a correction.
+                </p>
+                <pre
+                  class="mt-5 rounded-xl border border-base-content/20 bg-base-200 px-5 py-4 font-mono text-sm whitespace-pre-wrap wrap-anywhere"
+                ><code>http://127.0.0.1:4318</code></pre>
+              </div>
+            </li>
+          </ol>
+        </section>
+        <section
+          id="found"
+          class="grid gap-9 border-t border-base-content/20 py-14 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-16 lg:py-20"
+        >
+          <div class="lg:sticky lg:top-12 lg:self-start">
+            <h2
+              class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+            >
+              What WID finds without the agent
+            </h2>
+            <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+              An agent can forget to record. WID finds these things by itself.
+            </p>
+          </div>
+          <div class="divide-y divide-base-content/20">
+            <div class="pb-10">
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <h3 class="text-xl font-semibold">In the conversation files</h3>
+                <span class="badge badge-outline">Only with your permission</span>
+              </div>
+              <p class="mt-3 max-w-prose leading-relaxed text-base-content/80">
+                Codex, Claude Code, OpenCode and GitHub Copilot keep their conversations in files on
+                your computer. For GitHub Copilot, this includes the chat in VS Code. If you allow
+                it, WID reads these files and:
+              </p>
+              <ul class="mt-5 space-y-4">
+                <li class="flex gap-4">
+                  <svg
+                    class="mt-0.5 size-5 shrink-0 fill-none stroke-emerald-600 stroke-2 dark:stroke-emerald-400"
+                    viewBox="0 0 24 24"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+                    <path d="M18 17V9" />
+                    <path d="M13 17V5" />
+                    <path d="M8 17v-3" />
+                  </svg>
+                  counts prompts, responses and tokens, as far as the agent saves them
+                </li>
+                <li class="flex gap-4">
+                  <svg
+                    class="mt-0.5 size-5 shrink-0 fill-none stroke-emerald-600 stroke-2 dark:stroke-emerald-400"
+                    viewBox="0 0 24 24"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"
+                    />
+                    <circle cx="16.5" cy="7.5" r=".5" />
+                  </svg>
+                  shows credentials and personal data, such as card numbers, that appeared in a
+                  conversation
+                </li>
+                <li class="flex gap-4">
+                  <svg
+                    class="mt-0.5 size-5 shrink-0 fill-none stroke-emerald-600 stroke-2 dark:stroke-emerald-400"
+                    viewBox="0 0 24 24"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+                    />
+                    <path d="M9 9.5a3 2.5 0 016 0c0 2-2 2-3 3.5" />
+                    <path d="M12 17h.01" />
+                  </svg>
+                  shows conversations that no agent recorded
+                </li>
+              </ul>
+              <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
+                WID never keeps the text of a conversation, the value of a credential or personal
+                data. In Settings you can stop the reading and delete its results.
+              </p>
+            </div>
+            <div class="pt-10">
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <h3 class="text-xl font-semibold">In the connections</h3>
+                <span class="badge badge-outline">Windows, on from the start</span>
+              </div>
+              <p class="mt-3 max-w-prose leading-relaxed text-base-content/80">
+                Once a minute, WID samples the connections of the agents. It keeps addresses and
+                counts, never the content. You can pause it or turn it off.
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+      <section id="updates" class="mt-10 bg-neutral-900 text-white dark:bg-black">
+        <div class="mx-auto max-w-6xl px-5 py-20 sm:px-8 lg:py-28">
+          <h2
+            class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-4xl font-semibold tracking-tight sm:text-5xl"
+          >
+            How WID updates itself
+          </h2>
+          <h3 class="mt-12 text-2xl font-semibold">With the Windows installer</h3>
+          <p class="mt-2 max-w-prose leading-relaxed text-white/80">
+            The installer adds a Windows service. The service installs new versions by itself, in
+            four steps.
+          </p>
+          <ol class="mt-10 grid gap-x-10 gap-y-12 sm:grid-cols-2 lg:grid-cols-4">
+            <li>
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                aria-hidden="true"
+                >1</span
+              >
+              <h4 class="mt-4 text-lg font-semibold">It looks for a new version</h4>
+              <p class="mt-2 leading-relaxed text-white/80">
+                It asks GitHub three minutes after it starts, and then every four hours.
+              </p>
+            </li>
+            <li>
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                aria-hidden="true"
+                >2</span
+              >
+              <h4 class="mt-4 text-lg font-semibold">It downloads the installer</h4>
+              <p class="mt-2 leading-relaxed text-white/80">
+                It does this only if the published version is newer than yours.
+              </p>
+            </li>
+            <li>
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                aria-hidden="true"
+                >3</span
+              >
+              <h4 class="mt-4 text-lg font-semibold">It checks the installer</h4>
+              <p class="mt-2 leading-relaxed text-white/80">
+                The file must be signed with WID’s certificate and have the announced version. If
+                not, the service deletes it and changes nothing.
+              </p>
+            </li>
+            <li>
+              <span
+                class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] text-5xl font-semibold text-emerald-400"
+                aria-hidden="true"
+                >4</span
+              >
+              <h4 class="mt-4 text-lg font-semibold">It installs the new version</h4>
+              <p class="mt-2 leading-relaxed text-white/80">
+                This happens in the background, without a question. WID starts again, and your
+                journal stays.
+              </p>
+            </li>
+          </ol>
+          <div class="mt-14 grid gap-x-16 gap-y-10 md:grid-cols-2">
+            <div class="border-t border-white/25 pt-5">
+              <h4 class="text-lg font-semibold">The certificate</h4>
+              <p class="mt-2 max-w-prose leading-relaxed text-white/80">
+                The computer needs WID’s certificate for these updates.
+                <a
+                  class="link"
+                  href="https://github.com/natharuc/wid/blob/main/packaging/windows/README.md#first-installation"
+                  >You add it once</a
+                >, at the first installation.
+              </p>
+            </div>
+            <div class="border-t border-white/25 pt-5">
+              <h4 class="text-lg font-semibold">Your agents</h4>
+              <p class="mt-2 max-w-prose leading-relaxed text-white/80">
+                They stay turned on, and WID updates its own part of their configuration. Open a new
+                conversation only when the
+                <a class="link" href="https://github.com/natharuc/wid/releases">release notes</a>
+                say so.
+              </p>
+            </div>
+          </div>
+          <h3 class="mt-20 text-2xl font-semibold">With npm</h3>
+          <p class="mt-2 max-w-prose leading-relaxed text-white/80">
+            There is no automatic update. Stop WID, install the new version and start WID again:
+          </p>
+          <pre
+            class="mt-5 max-w-xl rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
+          ><code>wid stop
+npm install -g wid-diary@latest
+wid start --background</code></pre>
+        </div>
+      </section>
+      <section id="data" class="mx-auto max-w-6xl px-5 py-20 sm:px-8 lg:py-28">
+        <h2
+          class="font-['Segoe_UI_Variable_Display',system-ui,sans-serif] dark:text-white text-4xl font-semibold tracking-tight text-balance sm:text-5xl"
+        >
+          Where the data stays, and the limits
+        </h2>
+        <dl class="mt-12 grid gap-x-16 gap-y-10 md:grid-cols-2">
+          <div class="border-t border-base-content/20 pt-5">
+            <dt class="text-lg font-semibold">Everything is on your computer</dt>
+            <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              The journal is one file in your user folder. WID sends none of it.
+            </dd>
+          </div>
+          <div class="border-t border-base-content/20 pt-5">
+            <dt class="text-lg font-semibold">An agent sends what it reads</dt>
+            <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              What an agent reads from WID goes to its model provider, like the rest of its
+              conversation.
+            </dd>
+          </div>
+          <div class="border-t border-base-content/20 pt-5">
+            <dt class="text-lg font-semibold">An agent can forget to record</dt>
+            <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              WID gives the instructions, and the agent has to follow them. A missing record does
+              not mean that nothing was done.
+            </dd>
+          </div>
+          <div class="border-t border-base-content/20 pt-5">
+            <dt class="text-lg font-semibold">Some AI use does not reach WID</dt>
+            <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
+              Chats in the browser and agents that run in the cloud are not in the journal, and WID
+              does not count them.
+            </dd>
+          </div>
+        </dl>
+        <a
+          class="btn btn-lg mt-16 h-13 border-0 bg-neutral-900 text-white shadow-none hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
+          href="../#set-up"
+          >Install WID</a
+        >
+      </section>
+    </main>
+    <footer class="border-t border-base-content/20">
+      <div
+        class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-5 px-5 py-10 text-sm sm:px-8"
+      >
+        <img
+          class="mr-auto h-7 w-auto dark:hidden"
+          src="../../brand/05-check/logo/wid-logo-light.svg"
+          width="66"
+          height="28"
+          alt="WID"
+          loading="lazy"
+        />
+        <img
+          class="mr-auto hidden h-7 w-auto dark:block"
+          src="../../brand/05-check/logo/wid-logo-dark.svg"
+          width="66"
+          height="28"
+          alt="WID"
+          loading="lazy"
+        />
+        <a class="link link-hover py-1" href="../">Home</a>
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid#readme"
+          >Documentation</a
+        >
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid/releases">Releases</a>
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid/issues"
+          >Report a problem</a
+        >
+        <a class="link link-hover py-1" href="https://github.com/natharuc/wid/blob/main/LICENSE"
+          >MIT license</a
+        >
+      </div>
+    </footer>
+  </body>
+</html>

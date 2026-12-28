@@ -31,7 +31,7 @@
   </head>
   <body class="bg-base-100 text-base-content antialiased">
     <a
-      class="btn btn-sm sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-20"
+      class="btn btn-sm sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-20 focus:h-9 focus:px-4"
       href="#content"
       >Skip to the content</a
     >
@@ -53,10 +53,17 @@
             alt=""
           />
         </a>
-        <nav class="hidden items-center gap-1 sm:flex lg:mr-10" aria-label="Page">
-          <a class="btn btn-ghost btn-sm font-medium" href="#set-up">Set up</a>
-          <a class="btn btn-ghost btn-sm font-medium" href="#agents">Agents</a>
-          <a class="btn btn-ghost btn-sm font-medium" href="#privacy">Privacy</a>
+        <nav class="flex items-center gap-1 lg:mr-10" aria-label="Site">
+          <a class="btn btn-ghost btn-sm font-medium" href="./how-it-works/">How it works</a>
+          <a class="btn btn-ghost btn-sm hidden font-medium sm:inline-flex" href="#set-up"
+            >Set up</a
+          >
+          <a class="btn btn-ghost btn-sm hidden font-medium sm:inline-flex" href="#agents"
+            >Agents</a
+          >
+          <a class="btn btn-ghost btn-sm hidden font-medium sm:inline-flex" href="#privacy"
+            >Privacy</a
+          >
         </nav>
         <a
           class="btn btn-ghost btn-square bg-base-100"
@@ -120,8 +127,9 @@
                 What did<br />I do today<span class="-ml-[0.09em]">?</span>
               </h1>
               <p class="mt-8 max-w-lg text-lg leading-relaxed text-base-content/85 sm:text-xl">
-                WID is a journal of the work you do with AI agents. The agents write it while they
-                work. You read it in your browser, and it stays on your computer.
+                WID is a journal of the work you do with AI agents. It brings the AI use of your
+                whole computer into one place. The agents write it, you read it in your browser, and
+                it stays on your computer.
               </p>
               <div class="mt-10 flex flex-wrap gap-3">
                 <a
@@ -131,12 +139,14 @@
                 >
                 <a
                   class="btn btn-lg h-13 border-base-content/25 bg-base-100 shadow-none"
-                  href="https://github.com/natharuc/wid"
-                  >Source on GitHub</a
+                  href="./how-it-works/"
+                  >How it works</a
                 >
               </div>
               <p class="mt-5 text-sm text-base-content/75">
-                Free, under the MIT license. On macOS and Linux, WID runs on Node.js.
+                Free, under the MIT license.
+                <a class="link" href="https://github.com/natharuc/wid">Source on GitHub</a>. On
+                macOS and Linux, WID runs on Node.js.
               </p>
             </div>
           </div>
@@ -298,8 +308,9 @@
                 How much AI do I use?
               </h2>
               <p class="mt-5 max-w-prose leading-relaxed text-base-content/80">
-                Conversations, prompts, responses and tokens of Codex, Claude Code, GitHub Copilot
-                and OpenCode, by day, project and model.
+                Conversations, prompts, responses and tokens of Codex, Claude Code, OpenCode and
+                GitHub Copilot, by day, project and model. GitHub Copilot includes the chat in VS
+                Code. Tokens appear only where the agent saves them.
               </p>
             </div>
             <div class="overflow-hidden rounded-xl border border-base-content/15 shadow-xl">
@@ -414,8 +425,9 @@
                     href="https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi"
                     >Windows installer</a
                   >
-                  adds a service that starts with your session and updates itself. It is signed with
-                  WID’s own certificate, which Windows does not know.
+                  adds a service that starts with your session and
+                  <a class="link" href="./how-it-works/#updates">updates itself</a>. It is signed
+                  with WID’s own certificate, which Windows does not know.
                   <a
                     class="link"
                     href="https://github.com/natharuc/wid/blob/main/packaging/windows/README.md#first-installation"
@@ -426,7 +438,7 @@
                 <p class="mt-2 leading-relaxed text-white/80">With Node.js 22.13 or later:</p>
                 <pre
                   class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
-                ><code>npm install -g https://github.com/natharuc/wid/releases/latest/download/wid.tgz
+                ><code>npm install -g wid-diary
 wid start --background</code></pre>
               </li>
               <li class="flex min-w-0 flex-col">
@@ -435,18 +447,17 @@ wid start --background</code></pre>
                   aria-hidden="true"
                   >2</span
                 >
-                <h3 class="mt-4 text-xl font-semibold">Connect your agents</h3>
+                <h3 class="mt-4 text-xl font-semibold">Open a new conversation</h3>
                 <p class="mt-2 leading-relaxed text-white/80">
-                  Open the Agents page and turn on the ones you use. WID adds its own entry to their
-                  settings and leaves the rest as it is.
+                  WID turns on the agents that it finds on your computer. It
+                  <a class="link" href="./how-it-works/#agents">adds its own entry</a> to their
+                  settings and leaves the rest as it is. An agent reads its settings when a
+                  conversation opens.
                 </p>
+                <p class="mt-2 leading-relaxed text-white/80">To turn one off:</p>
                 <pre
                   class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
                 ><code>http://127.0.0.1:4318/agents</code></pre>
-                <p class="mt-2 leading-relaxed text-white/80">Or in a terminal:</p>
-                <pre
-                  class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
-                ><code>wid agent claude</code></pre>
               </li>
               <li class="flex min-w-0 flex-col">
                 <span
@@ -456,12 +467,13 @@ wid start --background</code></pre>
                 >
                 <h3 class="mt-4 text-xl font-semibold">Work as usual</h3>
                 <p class="mt-2 leading-relaxed text-white/80">
-                  In the next conversation, the agent records your request, the progress and the
-                  result. There is nothing to fill in.
+                  The agent records the task, the progress and the result. There is nothing to fill
+                  in. Correct a record by telling the agent what is wrong.
                 </p>
-                <p class="mt-2 leading-relaxed text-white/80">
-                  Correct a record by telling the agent what is wrong.
-                </p>
+                <p class="mt-2 leading-relaxed text-white/80">You read the journal at:</p>
+                <pre
+                  class="mt-3 rounded-lg whitespace-pre-wrap wrap-anywhere bg-white/10 px-4 py-3 font-mono text-sm leading-relaxed"
+                ><code>http://127.0.0.1:4318</code></pre>
               </li>
             </ol>
           </div>
@@ -615,7 +627,7 @@ wid start --background</code></pre>
                       /></svg
                     ><span class="sr-only">Yes</span>
                   </td>
-                  <td class="px-1 text-center sm:px-5">CLI only</td>
+                  <td class="px-1 text-center sm:px-5">CLI and VS Code</td>
                   <td class="px-1 text-center sm:px-5">
                     <span class="text-base-content/60" aria-hidden="true">&ndash;</span
                     ><span class="sr-only">No</span>
@@ -632,7 +644,7 @@ wid start --background</code></pre>
                           width="20"
                           height="20"
                           alt="" /></span
-                      >OpenCode 2</span
+                      >OpenCode</span
                     >
                   </th>
                   <td class="px-1 text-center sm:px-5">
@@ -756,7 +768,8 @@ wid start --background</code></pre>
             <div class="border-t border-base-content/20 pt-5">
               <dt class="text-lg font-semibold">No account and no telemetry</dt>
               <dd class="mt-2 max-w-prose leading-relaxed text-base-content/80">
-                WID sends none of your data. The Windows service asks GitHub for new versions.
+                WID sends none of your data. The Windows service
+                <a class="link" href="./how-it-works/#updates">asks GitHub for new versions</a>.
               </dd>
             </div>
             <div class="border-t border-base-content/20 pt-5">
@@ -796,6 +809,7 @@ wid start --background</code></pre>
           alt="WID"
           loading="lazy"
         />
+        <a class="link link-hover py-1" href="./how-it-works/">How it works</a>
         <a class="link link-hover py-1" href="https://github.com/natharuc/wid#readme"
           >Documentation</a
         >
