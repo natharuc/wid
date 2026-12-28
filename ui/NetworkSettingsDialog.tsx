@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
 import { NetworkCollection } from './NetworkCollection';
+import { plural } from './format';
 import { alertTone, textTone } from './labels';
 import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
 import type { NetworkStatus } from './network-api';
@@ -132,18 +133,18 @@ function NetworkHistoryActions({
         </div>
         {recording && (
           <p className="text-sm text-base-content/70">
-            Pause collection before deleting snapshots.
+            Pause collection before deleting the history.
           </p>
         )}
         {confirming && !recording && (
-          <NetworkPurgeConfirmation<{ snapshots: number; findings: number }>
+          <NetworkPurgeConfirmation<{ snapshots: number; findings: number; dailyCounts: number }>
             path="purge-preview"
-            describe={({ snapshots, findings }) =>
-              `Delete ${snapshots} saved network snapshots and ${findings} metadata findings?`
+            describe={({ snapshots, findings, dailyCounts }) =>
+              `Delete ${plural(snapshots, 'network sample')}, ${plural(findings, 'notice')} and ${plural(dailyCounts, 'daily request count')}?`
             }
             cancel={() => setConfirming(false)}
             confirm={purge}
-            action="Delete snapshots and findings"
+            action="Delete network history"
             busy={busy}
           />
         )}

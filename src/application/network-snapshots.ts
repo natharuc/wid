@@ -27,6 +27,8 @@ export interface NetworkCollector {
 }
 
 export class NetworkControlError extends Error {}
+// Its message is a fixed text of WID, so the pages can show it.
+export class NetworkCollectorError extends Error {}
 
 const legacyAutomaticApplications = ['claude', 'codex', 'cursor', 'opencode', 'opencode-cli'];
 
@@ -165,13 +167,13 @@ export class NetworkSnapshots {
     });
   }
 
-  purge(purgeReviewHistory?: () => Promise<number>) {
+  purge(purgeRelated?: () => Promise<unknown>) {
     return this.serialize(async () => {
       await this.loadSettings();
       if (this.settings.state === 'recording')
         throw new NetworkControlError('Pause or disable recording before deleting snapshots.');
       const removed = await this.store.purge();
-      await purgeReviewHistory?.();
+      await purgeRelated?.();
       return removed;
     });
   }
@@ -213,9 +215,11 @@ export class NetworkSnapshots {
   private sample() {
     if (!this.timer || this.collection) return;
     this.collection = this.collectOnce()
-      .catch(() => {
+      .catch((error) => {
         this.lastError =
-          'Network collection or storage is unavailable. Check Windows permissions and the collection scope.';
+          error instanceof NetworkCollectorError
+            ? error.message
+            : 'Network collection or storage is unavailable. Check Windows permissions and the collection scope.';
       })
       .finally(() => {
         this.collection = undefined;

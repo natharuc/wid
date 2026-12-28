@@ -9,6 +9,7 @@ import {
   approvalDecision,
   canonicalPublicDestination,
   networkRiskStateSchema,
+  type NetworkFinding,
   type NetworkRiskState,
 } from '../src/domain/network-risk.js';
 import type { NetworkSnapshot } from '../src/domain/network-snapshot.js';
@@ -113,6 +114,124 @@ test('new destination findings are scoped to the app, redacted and deduplicated 
   assert.equal((await reopened.findings()).length, 1);
   await reopened.observe(snapshot(6, 'second-app', [publicAddress]));
   assert.equal((await reopened.findings()).length, 2);
+});
+
+function ollamaNotices(store = new InMemoryRiskStore()) {
+  let clock = observedAt;
+  const risk = new NetworkRisk(store, () => clock);
+  let sample = 20;
+  const observe = (time: string, ...destinations: string[]) => {
+    clock = `2026-12-08T${time}:00.000Z`;
+    return risk.observe({ ...snapshot(sample++, 'ollama', destinations), observedAt: clock });
+  };
+  const notices = async (ruleId: NetworkFinding['ruleId']) =>
+    (await risk.findings()).filter((finding) => finding.ruleId === ruleId);
+  return { store, risk, observe, notices };
+}
+
+test('a program keeps one open notice of each rule, which is brought up to date', async () => {
+  const { observe, notices } = ollamaNotices();
+  await observe('12:00', '44.80.12.34');
+  const [approval] = await notices('approval-review');
+  const [destination] = await notices('new-public-destination');
+  await observe('15:00', '44.80.12.34', '44.80.12.35', '44.80.12.36');
+  await observe('18:00', '44.80.12.34');
+
+  const approvals = await notices('approval-review');
+  assert.deepEqual(
+    approvals.map(({ id }) => id),
+    [approval.id],
+  );
+  assert.equal(approvals[0].observedAt, '2026-12-08T18:00:00.000Z');
+  assert.equal(approvals[0].snapshotId, `${initialId}22`);
+  const destinations = await notices('new-public-destination');
+  assert.deepEqual(
+    destinations.map(({ id }) => id),
+    [destination.id],
+  );
+  assert.equal(destinations[0].observedAt, '2026-12-08T15:00:00.000Z');
+  assert.equal(destinations[0].newDestinationCount, 3);
+});
+
+test('a reviewed notice stays quiet, and later addresses go to a new one', async () => {
+  const { risk, observe, notices } = ollamaNotices();
+  await observe('12:00', '44.80.12.34');
+  const [approval] = await notices('approval-review');
+  const [destination] = await notices('new-public-destination');
+  await risk.review(approval.id, { status: 'acknowledged' });
+  await risk.review(destination.id, { status: 'dismissed' });
+
+  await observe('12:30', '44.80.12.35');
+  assert.equal((await risk.findings()).length, 2);
+  await observe('15:00', '44.80.12.35', '44.80.12.36');
+  assert.equal((await notices('approval-review')).length, 1);
+  const [later, earlier] = await notices('new-public-destination');
+  assert.equal(later.status, 'open');
+  assert.equal(later.newDestinationCount, 2);
+  assert.equal(earlier.id, destination.id);
+  assert.equal(earlier.status, 'dismissed');
+
+  await risk.review(approval.id, { status: 'resolved' });
+  await observe('18:00', '44.80.12.34');
+  assert.deepEqual(
+    (await notices('approval-review')).map(({ status }) => status),
+    ['open', 'resolved'],
+  );
+});
+
+test('a rule answers the notices of a program, and an allowed program gets none', async () => {
+  const { risk, observe, notices } = ollamaNotices();
+  const decide = async (decision?: 'allow' | 'deny') =>
+    risk.replacePolicy({
+      ...(await risk.policy()),
+      rules: decision ? [{ subject: 'service', name: 'Ollama', decision }] : [],
+    });
+  await observe('12:00', '44.80.12.34');
+  await decide('deny');
+  assert.equal((await notices('approval-review'))[0].status, 'resolved');
+  assert.equal((await notices('new-public-destination'))[0].status, 'open');
+  await decide('allow');
+  assert.deepEqual((await notices('new-public-destination'))[0].events, [
+    { status: 'resolved', recordedAt: observedAt },
+  ]);
+  await observe('15:00', '44.80.12.35');
+  assert.equal((await risk.findings()).length, 2);
+  await decide();
+  await observe('16:00', '44.80.12.36');
+  assert.equal((await notices('approval-review'))[0].status, 'open');
+  assert.equal((await notices('new-public-destination'))[0].newDestinationCount, 1);
+});
+
+test('notices that earlier versions repeated become one, except those with a review', async () => {
+  const { store, risk, observe, notices } = ollamaNotices();
+  await observe('12:00', '44.80.12.34');
+  const saved = store.state!.findings;
+  const repeated = (hour: number, changes: Partial<NetworkFinding> = {}) =>
+    saved.map((finding, index) => ({
+      ...finding,
+      id: `${initialId.slice(0, -4)}${String(hour * 10 + index).padStart(6, '0')}`,
+      recordedAt: `2026-12-08T${String(hour).padStart(2, '0')}:00:00.000Z`,
+      ...changes,
+    }));
+  const reviewed = repeated(9, {
+    events: [
+      { status: 'dismissed', recordedAt: observedAt },
+      { status: 'open', recordedAt: observedAt },
+    ],
+  });
+  store.state = {
+    ...store.state!,
+    findings: [...saved, ...repeated(11), ...repeated(10), ...reviewed],
+  };
+  await new NetworkRisk(store, () => observedAt).prune();
+  const kept = store.state.findings.map(({ id }) => id);
+  assert.deepEqual(
+    kept,
+    [...saved, ...reviewed].map(({ id }) => id),
+  );
+  const counted = store.state.findings.find(({ ruleId }) => ruleId === 'new-public-destination');
+  assert.equal(counted?.newDestinationCount, 3);
+  assert.equal((await risk.findings()).length, (await notices('approval-review')).length * 2);
 });
 
 test('owner catalog aliases drive service approval without overriding an exact application rule', async () => {

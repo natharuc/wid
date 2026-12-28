@@ -38,22 +38,22 @@ function Get-ExactClientConnection {
   return $matches[0]
 }
 
-function Get-OwnedProcess([uint32]$processId) {
+function Get-ClientProcess([uint32]$processId) {
   $matches = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId,SessionId,CreationDate -Filter "ProcessId = $processId AND SessionId = $sessionId")
   if ($matches.Count -ne 1 -or $null -eq $matches[0].CreationDate) { throw 'Client process unavailable.' }
-  $processRecord = $matches[0]
-  $owner = Invoke-CimMethod -InputObject $processRecord -MethodName GetOwnerSid
-  if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $ownerSid) { throw 'Client process owner not verified.' }
-  return $processRecord
+  return $matches[0]
 }
 
 try {
   $firstConnection = Get-ExactClientConnection
-  $firstProcess = Get-OwnedProcess $firstConnection.OwningProcess
+  $firstProcess = Get-ClientProcess $firstConnection.OwningProcess
+  # The checks after it show that this is still the owner of the same connection and process.
+  $owner = Invoke-CimMethod -InputObject $firstProcess -MethodName GetOwnerSid
+  if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $ownerSid) { exit 1 }
   $lastConnection = Get-ExactClientConnection
   if ($firstConnection.OwningProcess -ne $lastConnection.OwningProcess -or
       $firstConnection.CreationTime -ne $lastConnection.CreationTime) { exit 1 }
-  $lastProcess = Get-OwnedProcess $lastConnection.OwningProcess
+  $lastProcess = Get-ClientProcess $lastConnection.OwningProcess
   if ($firstProcess.CreationDate -ne $lastProcess.CreationDate) { exit 1 }
   [Console]::Out.WriteLine('verified')
 } catch { exit 1 }

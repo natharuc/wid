@@ -44,6 +44,7 @@ export interface NetworkHttpOptions {
   ai?: AiReports;
   automaticUsage?: (days: number, timezone: string) => Promise<StoredUsageRecord[]>;
   usageAlerts?: (days: number, timezone: string) => Promise<AiUsageAlert[]>;
+  purgeAutomaticUsage?: () => Promise<number>;
   configuredTelemetryApplications?: () => Promise<readonly string[]>;
   risk?: NetworkRisk;
   agentAccess?: NetworkMcpAccess;
@@ -266,9 +267,10 @@ export function networkRouter(options: NetworkHttpOptions) {
       const day = localDay(observedAt, zone);
       return day >= firstDay && day <= lastDay;
     });
+    // An agent stays on the page after the review of its last alert.
     const contentAlertCounts = new Map<string, number>();
-    for (const { agent } of recentContentAlerts) {
-      contentAlertCounts.set(agent, (contentAlertCounts.get(agent) ?? 0) + 1);
+    for (const { agent, reviewedAt } of recentContentAlerts) {
+      contentAlertCounts.set(agent, (contentAlertCounts.get(agent) ?? 0) + (reviewedAt ? 0 : 1));
     }
     const dashboards = buildAiCallDashboards({
       ...evidence,
@@ -288,7 +290,7 @@ export function networkRouter(options: NetworkHttpOptions) {
           contentAlertCount: contentAlertCounts.get(dashboard.agent.id) ?? 0,
         },
       })),
-      contentAlerts: recentContentAlerts,
+      contentAlerts: recentContentAlerts.filter(({ reviewedAt }) => !reviewedAt),
       findings: evidence.findings,
       usageAlerts,
       promptModes,
@@ -360,6 +362,7 @@ export function networkRouter(options: NetworkHttpOptions) {
       snapshots: (await network.list(networkSnapshotLimit)).length,
       findings:
         ((await risk?.findings())?.length ?? 0) + ((await risk?.contentAlerts())?.length ?? 0),
+      dailyCounts: ((await options.automaticUsage?.(90, await timezone())) ?? []).length,
     });
   });
   if (risk) {
@@ -386,6 +389,10 @@ export function networkRouter(options: NetworkHttpOptions) {
     router.post('/findings/:id', async (req, res) =>
       res.json(await risk.review(z.uuid().parse(req.params.id), req.body)),
     );
+    router.post('/content-alerts/review', async (req, res) => {
+      await risk.reviewContentAlerts(req.body);
+      res.status(204).end();
+    });
     router.get('/security-export', async (_req, res) => {
       res.setHeader('Content-Disposition', 'attachment; filename="wid-network-findings.json"');
       const findings = (await risk.findings()).map(
@@ -421,7 +428,11 @@ export function networkRouter(options: NetworkHttpOptions) {
     z.object({ confirm: z.literal(true) })
       .strict()
       .parse(req.body);
-    res.json({ removed: await network.purge(risk ? () => risk.purgeFindings() : undefined) });
+    const removed = await network.purge(async () => {
+      await risk?.purgeFindings();
+      await options.purgeAutomaticUsage?.();
+    });
+    res.json({ removed });
   });
   router.post('/check', (req, res) => {
     const { text } = z

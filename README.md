@@ -140,7 +140,7 @@ The selector in the header filters the work pages, the search and the export. AI
 | `wid_report_usage`                                                   | Read the AI usage of the last days and the number of conversations without a record. Only while WID reads the conversation files. |
 | `wid_list_contexts`                                                  | List the contexts in use.                                                                                                         |
 | `wid_check_local_prompt`                                             | Check a prompt before it is sent. The hooks of the Windows service call it.                                                       |
-| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, AI requests and alerts. Only after `wid network share --agent <id> --consent`.                        |
+| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, recognized AI programs and notices. Only after `wid network share --agent <id> --consent`.            |
 
 WID sends its rules to each agent, but the agent has to follow them. Work that no agent recorded is not in the journal.
 
@@ -298,7 +298,7 @@ If `settings.json` is damaged, WID keeps it under another name, starts with the 
 
 To keep a copy somewhere else, take a file from `backups`. `journal.sqlite` can be incomplete while WID runs.
 
-Versions before 0.12 kept the journal in an embedded PostgreSQL. The first start of 0.12 copies it to SQLite, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original and tries again at the next start. A small file named `postgres` stops older versions from opening the outdated journal.
+Versions before 0.12 kept the journal in an embedded PostgreSQL. The first start of 0.12 copies it to SQLite, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original, which older versions can then no longer use, and tries again at the next start. A small file named `postgres` stops older versions from opening the outdated journal.
 
 Version 0.14 gave numbers to tasks and records, which had GUIDs before. Its first start keeps a copy in the earlier format, `backups/journal-before-0.14.sqlite`, and then converts the journal in one step. If this fails, the journal stays as it was.
 
@@ -351,7 +351,7 @@ wid autostart install
 
 An agent also starts WID when it is not running. If that agent runs inside an app that Windows isolates, such as the Claude desktop app, the files that WID then creates are visible only to that app. Use the scheduled task or the Windows installer to avoid this.
 
-After an update from a version before 0.12, open new sessions of your agents. Older sessions do not send the local key.
+Open agent sessions keep WID through an update from 0.14 or later. After an update from an earlier version, close them and open them again.
 
 ### Remove WID
 

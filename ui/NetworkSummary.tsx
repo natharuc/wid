@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { alertTone } from './labels';
 import { observationTime } from './NetworkSnapshots';
-import { NetworkReportTable, type ReportDays } from './NetworkReportTable';
+import { NetworkReportTable } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 
 interface ProtocolObservations {
@@ -28,7 +28,6 @@ interface HourlyObservations {
 
 interface NetworkSummaryData {
   timezone: string;
-  days: ReportDays;
   firstObservationAt: string | null;
   lastObservationAt: string | null;
   snapshotCount: number;
@@ -38,15 +37,10 @@ interface NetworkSummaryData {
   buckets: HourlyObservations[];
 }
 
-export function NetworkSummary({
-  days,
-  applications,
-}: {
-  days: ReportDays;
-  applications: string[];
-}) {
+export function NetworkSummary({ applications }: { applications: string[] }) {
   const [application, setApplication] = useState('');
-  const query = new URLSearchParams({ days: String(days) });
+  // The longest period, which has every sample that WID keeps.
+  const query = new URLSearchParams({ days: '30' });
   if (application) query.set('application', application);
   const report = useNetworkReport<NetworkSummaryData>(`summary?${query}`);
   const knownApplications = new Set([
@@ -112,11 +106,7 @@ export function NetworkSummary({
 
 function NetworkCoverage({ data }: { data: NetworkSummaryData }) {
   if (data.snapshotCount === 0) {
-    return (
-      <p className="text-sm text-base-content/70">
-        No retained snapshots in this window. Coverage is unknown.
-      </p>
-    );
+    return <p className="text-sm text-base-content/70">No samples yet. Coverage is unknown.</p>;
   }
   return (
     <>

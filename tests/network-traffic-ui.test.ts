@@ -84,5 +84,5 @@ test('traffic report distinguishes missing readings from a measured zero', () =>
 
   assert.match(markup, /Unmeasured/);
   assert.doesNotMatch(markup, />0 B</);
-  assert.match(renderTraffic(), /No adapter readings in this window/);
+  assert.match(renderTraffic(), /No adapter readings yet/);
 });

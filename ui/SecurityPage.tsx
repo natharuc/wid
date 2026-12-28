@@ -249,7 +249,7 @@ function Review({
                 ? 'Everything was reviewed'
                 : state === 'open' && !complete
                   ? 'Nothing found so far'
-                  : `No ${kind === 'credential' ? 'credentials' : 'personal data'} here`
+                  : `No ${kind === 'credential' ? 'credentials' : 'personal data'} found`
           }
         >
           {!complete && 'The conversation files were not all read yet.'}

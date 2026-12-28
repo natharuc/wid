@@ -28,8 +28,11 @@ test('Codex prompt checks separate severity and hook decision without echoing co
   assert.ok(alert.output && 'systemMessage' in alert.output);
   assert.deepEqual(
     alert.evidence?.matches.map((match) => describeAlertMatch(match)?.severity),
-    ['Critical', 'High', 'Medium'],
+    ['Critical', 'High'],
   );
+  // Code is the normal content of a prompt to these agents.
+  const code = ['```ts', 'const sample = true;', '```'].join('\n');
+  assert.deepEqual(inspectCodexPrompt({ ...hookInput, prompt: code }, 'block-critical'), {});
   assert.deepEqual(inspectCodexPrompt(hookInput, 'block-critical').evidence?.outcome, 'blocked');
   assert.deepEqual(
     inspectCodexPrompt({ ...hookInput, prompt: 'CONFIDENTIAL' }, 'block-critical').evidence
@@ -158,7 +161,8 @@ test('Claude Code prompt hook preserves unrelated settings and selects PowerShel
 
 test('Windows service migration replaces WID prompt commands with shell-free MCP hooks', () => {
   for (const agent of ['codex', 'claude'] as const) {
-    const original = '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"other"}]}]}}';
+    const original =
+      '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"other"}]}]}}';
     const command = promptProtectionHookCommand(agent, 'C:/node.exe', 'C:/wid/cli.js', 'C:/data');
     const previous = appendPromptProtectionHook(agent, original, command);
     const migrated = configureMcpPromptHook(agent, previous, true);
@@ -273,6 +277,23 @@ test('the local owner endpoint stores and exports only allowed alert metadata', 
     ['claude'],
   );
   assert.equal(claudeReport.modes.claude, 'alert');
+  const review = (body: unknown) =>
+    fetch(base + '/content-alerts/review', {
+      method: 'POST',
+      headers: { ...headers, 'x-wid-client': 'wid' },
+      body: JSON.stringify(body),
+    }).then(({ status }) => status);
+  const [{ id }] = claudeReport.alerts;
+  assert.throws(() => risk.reviewContentAlerts({ ids: [id], reviewed: 'yes' }));
+  assert.equal(await review({ ids: [id], reviewed: true }), 204);
+  const reviewedReport = await read('/content-alerts?days=7&agent=claude');
+  assert.equal(reviewedReport.alerts[0].reviewedAt, new Date(now).toISOString());
+  assert.equal((await read('/call-agents/claude?days=1')).agent.contentAlertCount, 0);
+  assert.equal((await read('/call-agents/codex?days=1')).agent.contentAlertCount, 1);
+  assert.equal((await read('/monitoring?days=1')).contentAlerts.length, 1);
+  assert.equal(await review({ ids: [id], reviewed: false }), 204);
+  assert.equal((await read('/call-agents/claude?days=1')).agent.contentAlertCount, 1);
+
   const exported = await read('/security-export');
   assert.equal(exported.contentAlerts.length, 3);
   assert.equal(JSON.stringify(exported).includes(fakeKey), false);

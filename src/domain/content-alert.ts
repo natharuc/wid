@@ -53,6 +53,12 @@ export const contentAlertEvidence = z.strictObject({
 export const contentAlertSchema = contentAlertEvidence.extend({
   id: z.uuid(),
   observedAt: z.iso.datetime(),
+  reviewedAt: z.iso.datetime().optional(),
+});
+
+export const contentAlertReview = z.strictObject({
+  ids: z.array(z.uuid()).min(1).max(maximumContentAlerts),
+  reviewed: z.boolean(),
 });
 
 export type ContentAlertEvidence = z.infer<typeof contentAlertEvidence>;

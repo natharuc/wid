@@ -4,14 +4,14 @@ export const networkFindingCopy = {
   'approval-review': {
     label: 'App policy needs review',
     description: 'WID saw network activity while the app’s local policy was set to Review.',
-    review: 'Check the app’s rule in Policy. Repeat alerts can refer to the same rule.',
+    review: 'Set Allow or Deny for the app in Policy. That resolves this notice.',
   },
   'new-public-destination': {
     label: 'First-seen internet destination',
     description:
       'A public address appeared for this app for the first time in the saved network history.',
     review:
-      'Check whether this destination is expected for the app. Routine services can use new addresses.',
+      'Check whether this destination is expected for the app. Routine services can use new addresses. An app marked Allow in Policy gets no such notice.',
   },
   'policy-deny': {
     label: 'Activity against local policy',

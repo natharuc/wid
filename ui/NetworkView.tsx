@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { MonitorX, Settings2 } from 'lucide-react';
-import { localDay, reportWindow } from '../src/domain/time';
 import { AiUsageView } from './AiUsageView';
 import { useService } from './live';
 import { LocalProtectionCheck } from './LocalProtectionCheck';
@@ -17,11 +16,11 @@ import { NetworkAlerts } from './NetworkAlerts';
 import { NetworkCallAgentView } from './NetworkCallAgentView';
 import { NetworkCollectionStatus } from './NetworkCollection';
 import { NetworkOverview } from './NetworkOverview';
-import { NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import type { ReportDays } from './NetworkReportTable';
 import { NetworkSettingsDialog } from './NetworkSettingsDialog';
 import { NetworkSnapshots } from './NetworkSnapshots';
 import { NetworkSummary } from './NetworkSummary';
-import { NetworkTrafficView } from './NetworkTrafficView';
+import { keptSamples, NetworkTrafficView } from './NetworkTrafficView';
 import { pagePaths } from './navigation';
 import { Empty, Loading, Panel, Problem } from './parts';
 import { ProtectionRules } from './ProtectionRules';
@@ -146,12 +145,8 @@ function NetworkWorkspace({
       {page === 'usage' && (
         <AiUsageView timezone={timezone} days={days} onDaysChange={onDaysChange} />
       )}
-      {page === 'traffic' && (
-        <NetworkTrafficView timezone={timezone} days={days} onDaysChange={onDaysChange} />
-      )}
-      {page === 'connections' && (
-        <NetworkConnections timezone={timezone} days={days} onDaysChange={onDaysChange} />
-      )}
+      {page === 'traffic' && <NetworkTrafficView timezone={timezone} />}
+      {page === 'connections' && <NetworkConnections timezone={timezone} />}
       {page === 'policy' && <ProtectionRules />}
     </div>
   );
@@ -207,30 +202,18 @@ function NetworkDashboard({
   );
 }
 
-function NetworkConnections({
-  timezone,
-  days,
-  onDaysChange,
-}: {
-  timezone: string;
-  days: ReportDays;
-  onDaysChange: (days: ReportDays) => void;
-}) {
+function NetworkConnections({ timezone }: { timezone: string }) {
   const session = useNetworkSession();
-  const { firstDay, lastDay } = reportWindow(days, timezone);
-  const snapshots = session.snapshots.filter(({ observedAt }) => {
-    const day = localDay(observedAt, timezone);
-    return day >= firstDay && day <= lastDay;
-  });
+  const { snapshots } = session;
   return (
     <section className="space-y-4" aria-labelledby="network-connections-heading">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-1">
         <h2 id="network-connections-heading" className="text-lg font-semibold">
           Connections
         </h2>
-        <NetworkReportWindow value={days} onChange={onDaysChange} />
+        <p className="text-sm text-base-content/70">{keptSamples}</p>
       </div>
-      <NetworkSummary days={days} applications={session.status?.applications ?? []} />
+      <NetworkSummary applications={session.status?.applications ?? []} />
       {session.refreshError && <Problem message={session.refreshError} />}
       {(!session.refreshError || snapshots.length > 0) && (
         <NetworkSnapshots snapshots={snapshots} timezone={timezone} loading={session.loading} />

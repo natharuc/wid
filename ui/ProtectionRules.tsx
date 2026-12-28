@@ -53,38 +53,19 @@ export function ProtectionRules() {
         )}
         {policy && (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="fieldset">
-                <span className="fieldset-legend">Repeat alert cooldown (minutes)</span>
-                <input
-                  className="input w-full"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  step={1}
-                  value={policy.cooldownMinutes}
-                  onChange={(event) => apply({ cooldownMinutes: event.target.valueAsNumber })}
-                  required
-                />
-              </label>
-              <label className="fieldset">
-                <span className="fieldset-legend">Outbound threshold (bytes)</span>
-                <input
-                  className="input w-full"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="0|[1-9][0-9]{0,19}"
-                  maxLength={20}
-                  value={policy.outboundThresholdBytes ?? ''}
-                  onChange={(event) =>
-                    apply({ outboundThresholdBytes: event.target.value || null })
-                  }
-                />
-                <span className="label whitespace-normal">
-                  Requires per-application transfer counters.
-                </span>
-              </label>
-            </div>
+            <label className="fieldset max-w-xs">
+              <span className="fieldset-legend">Repeat alert cooldown (minutes)</span>
+              <input
+                className="input w-full"
+                type="number"
+                min={1}
+                max={1440}
+                step={1}
+                value={policy.cooldownMinutes}
+                onChange={(event) => apply({ cooldownMinutes: event.target.valueAsNumber })}
+                required
+              />
+            </label>
             {policy.rules.map((rule, index) => (
               <PolicyRuleFields
                 key={index}

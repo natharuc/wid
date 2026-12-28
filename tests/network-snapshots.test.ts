@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 import {
+  NetworkCollectorError,
   NetworkSnapshots,
   type NetworkCollector,
   type NetworkSnapshotStore,
@@ -278,6 +279,26 @@ test(
   },
 );
 
+test('the status names the reason that the collector gives', { timeout: 5000 }, async (t) => {
+  const failed = deferred<void>();
+  const network = new NetworkSnapshots(
+    {
+      available: true,
+      async collect() {
+        failed.resolve();
+        throw new NetworkCollectorError('Windows network snapshot timed out.');
+      },
+    },
+    new InMemorySnapshotStore(),
+  );
+  network.start();
+  t.after(() => network.close());
+  await network.enable({ applications: ['ollama'], consent: true });
+  await failed.promise;
+  await setImmediate();
+  assert.equal((await network.status()).lastError, 'Windows network snapshot timed out.');
+});
+
 for (const action of ['pause', 'disable'] as const) {
   test(
     `${action} aborts an in-flight collection and discards results arriving after purge and restart`,
@@ -363,6 +384,7 @@ test(
       },
     });
     const settings = new SettingsStore('unused-network-fixture-path');
+    let dailyCounts = 2;
     let now = Date.parse('2026-12-09T14:00:00.000Z');
     let peerOwned = false;
     let proofCount = 0;
@@ -385,6 +407,12 @@ test(
         timezone: async () => 'America/Sao_Paulo',
         browserSessions,
         suggestedApplications: async () => suggestions,
+        automaticUsage: async () => Array(dailyCounts).fill({}),
+        purgeAutomaticUsage: async () => {
+          const removed = dailyCounts;
+          dailyCounts = 0;
+          return removed;
+        },
       },
     });
     const server = app.listen(0, '127.0.0.1');
@@ -445,8 +473,11 @@ test(
     assert.equal((await requestPurge(true)).status, 401);
     assert.equal((await requestPurge(false, headers)).status, 400);
     assert.equal(store.snapshots.length, 1);
+    const preview = await fetch(`${endpoint}/purge-preview`, { headers });
+    assert.deepEqual(await preview.json(), { snapshots: 1, findings: 0, dailyCounts: 2 });
     assert.deepEqual(await (await requestPurge(true, headers)).json(), { removed: 1 });
     assert.deepEqual(store.snapshots, []);
+    assert.equal(dailyCounts, 0);
     assert.equal((await fetch(`${endpoint}/traffic?days=1`)).status, 401);
     const traffic = await fetch(`${endpoint}/traffic?days=1`, { headers });
     assert.equal(traffic.status, 200);
@@ -464,6 +495,8 @@ test(
       reportingSources: 0,
       openRisks: null,
       confirmedExposures: null,
+      automaticAiRequests: null,
+      automaticReportingSources: 0,
       truncatedSnapshots: 0,
       attributionSkipped: 0,
       latestObservationAt: null,

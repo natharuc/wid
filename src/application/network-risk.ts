@@ -16,7 +16,11 @@ import {
   type NetworkRiskState,
 } from '../domain/network-risk.js';
 import type { NetworkSnapshot } from '../domain/network-snapshot.js';
-import { contentAlertEvidence, maximumContentAlerts } from '../domain/content-alert.js';
+import {
+  contentAlertEvidence,
+  contentAlertReview,
+  maximumContentAlerts,
+} from '../domain/content-alert.js';
 
 export interface NetworkRiskStore {
   read(): Promise<NetworkRiskState | undefined>;
@@ -35,6 +39,11 @@ export class NetworkRiskError extends Error {
 const millisecondsPerDay = 86_400_000;
 const findingRetentionDays = 90;
 const destinationRetentionDays = 7;
+// An open notice of these rules is brought up to date, because a second one would say nothing new.
+const standingRules = new Set<NetworkFinding['ruleId']>([
+  'approval-review',
+  'new-public-destination',
+]);
 const bundledAiService = (application: string) => classifyApplication(application)?.service ?? null;
 
 function initialRiskState(): NetworkRiskState {
@@ -49,9 +58,41 @@ function initialRiskState(): NetworkRiskState {
   };
 }
 
+function withDestinations<T extends Pick<NetworkFinding, 'newDestinationCount'>>(
+  finding: T,
+  count = 0,
+): T {
+  return count
+    ? { ...finding, newDestinationCount: (finding.newDestinationCount ?? 0) + count }
+    : finding;
+}
+
 function retainedFindings(findings: NetworkFinding[], now: number) {
   const cutoff = now - findingRetentionDays * millisecondsPerDay;
-  return findings.filter(({ recordedAt }) => Date.parse(recordedAt) >= cutoff);
+  const retained: NetworkFinding[] = [];
+  const open = new Map<string, number>();
+  for (const finding of findings) {
+    if (Date.parse(finding.recordedAt) < cutoff) continue;
+    const { ruleId, application, status, events } = finding;
+    if (status !== 'open' || events.length || !standingRules.has(ruleId)) {
+      retained.push(finding);
+      continue;
+    }
+    // Versions before 0.14 repeated these notices for each hour that a program ran.
+    const notice = `${ruleId}:${application}`;
+    const newest = open.get(notice);
+    if (newest === undefined) open.set(notice, retained.push(finding) - 1);
+    else retained[newest] = withDestinations(retained[newest], finding.newDestinationCount);
+  }
+  return retained;
+}
+
+function withReview(
+  finding: NetworkFinding,
+  status: NetworkFinding['status'],
+  recordedAt: string,
+): NetworkFinding {
+  return { ...finding, status, events: [...finding.events, { status, recordedAt }] };
 }
 
 function retainedDestinations(destinations: NetworkRiskState['seenDestinations'], now: number) {
@@ -92,11 +133,6 @@ function recordRiskEvidence(
   const timestamp = Date.parse(now);
   const findings = retainedFindings(state.findings, timestamp);
   const cooldownCutoff = timestamp - state.policy.cooldownMinutes * 60_000;
-  const recentFindings = new Set(
-    findings
-      .filter((finding) => Date.parse(finding.recordedAt) >= cooldownCutoff)
-      .map(({ ruleId, application }) => `${ruleId}:${application}`),
-  );
   const seen = new Map(
     retainedDestinations(state.seenDestinations, timestamp).map(({ fingerprint, seenAt }) => [
       fingerprint,
@@ -108,10 +144,10 @@ function recordRiskEvidence(
   );
 
   for (const [application, destinations] of publicDestinationsByApplication(snapshot)) {
-    let newDestinationCount = 0;
+    const newDestinations: string[] = [];
     for (const destination of destinations) {
       const fingerprint = destinationFingerprint(state.destinationKey, application, destination);
-      if (!seen.delete(fingerprint)) newDestinationCount++;
+      if (!seen.delete(fingerprint)) newDestinations.push(fingerprint);
       seen.set(fingerprint, now);
     }
     const service = identifyService(application);
@@ -119,34 +155,57 @@ function recordRiskEvidence(
     const candidates = evaluateNetworkRisk({
       decision,
       service,
-      newDestinationCount,
+      newDestinationCount: newDestinations.length,
       outboundBytes: outboundByApplication.get(application),
       outboundThresholdBytes: state.policy.outboundThresholdBytes,
     });
     for (const candidate of candidates) {
-      if (recentFindings.has(`${candidate.ruleId}:${application}`)) continue;
-      findings.unshift({
+      const current = {
         ...candidate,
-        id: randomUUID(),
-        ruleVersion: 1,
+        ruleVersion: 1 as const,
         policyRevision: state.policy.revision,
         application,
         service,
         decision,
-        status: 'open',
+        status: 'open' as const,
         observedAt: snapshot.observedAt,
         recordedAt: now,
         snapshotId: snapshot.id,
         source:
-          candidate.ruleId === 'outbound-threshold' ? 'windows-etw' : 'windows-socket-snapshot',
+          candidate.ruleId === 'outbound-threshold'
+            ? ('windows-etw' as const)
+            : ('windows-socket-snapshot' as const),
         coverage: {
           truncated: snapshot.truncated,
           attributionSkipped: snapshot.attributionSkipped,
         },
-        events: [],
-      });
+      };
+      const position = findings.findIndex(
+        (finding) => finding.ruleId === candidate.ruleId && finding.application === application,
+      );
+      const previous = findings[position];
+      if (previous?.status === 'open' && standingRules.has(candidate.ruleId)) {
+        findings.splice(position, 1);
+        findings.unshift({
+          ...withDestinations(current, previous.newDestinationCount),
+          id: previous.id,
+          events: previous.events,
+        });
+        continue;
+      }
+      // Whoever reviewed the notice of a program without a rule knows about the program.
+      const known =
+        candidate.ruleId === 'approval-review' && previous && previous.status !== 'resolved';
+      if (known || (previous && Date.parse(previous.recordedAt) >= cooldownCutoff)) {
+        // These addresses stay new, so the next notice counts them.
+        if (candidate.ruleId === 'new-public-destination')
+          for (const fingerprint of newDestinations) seen.delete(fingerprint);
+        continue;
+      }
+      findings.unshift({ ...current, id: randomUUID(), events: [] });
     }
   }
+
   return {
     ...state,
     findings: findings.slice(0, maximumRiskFindings),
@@ -180,7 +239,22 @@ export class NetworkRisk {
       if (policy.revision !== current.policy.revision)
         throw new NetworkRiskError('Approval rules changed. Reload them before saving.', 409);
       const next = { ...policy, revision: current.policy.revision + 1 };
-      await this.save({ ...current, policy: next });
+      // A rule answers the question of the notice.
+      const answered = ({ ruleId, status, application, service, events }: NetworkFinding) => {
+        if (status !== 'open' || events.length >= maximumReviewEvents) return false;
+        const decision = approvalDecision(next, application, service);
+        return ruleId === 'approval-review'
+          ? decision !== 'review'
+          : ruleId === 'new-public-destination' && decision === 'allow';
+      };
+      const now = this.now();
+      await this.save({
+        ...current,
+        policy: next,
+        findings: current.findings.map((finding) =>
+          answered(finding) ? withReview(finding, 'resolved', now) : finding,
+        ),
+      });
       return next;
     });
   }
@@ -222,6 +296,20 @@ export class NetworkRisk {
     });
   }
 
+  reviewContentAlerts(input: unknown) {
+    const { ids, reviewed } = contentAlertReview.parse(input);
+    return this.serialize(async () => {
+      const state = await this.pruneExpired(await this.load());
+      const reviewedAt = reviewed ? this.now() : undefined;
+      await this.save({
+        ...state,
+        contentAlerts: state.contentAlerts.map((alert) =>
+          ids.includes(alert.id) ? { ...alert, reviewedAt } : alert,
+        ),
+      });
+    });
+  }
+
   review(id: string, input: unknown) {
     const { status } = reviewedRiskSchema.parse(input);
     return this.serialize(async () => {
@@ -231,11 +319,7 @@ export class NetworkRisk {
       if (finding.status === status) return finding;
       if (finding.events.length >= maximumReviewEvents)
         throw new NetworkRiskError('This finding has reached its review history limit.', 409);
-      const updated = {
-        ...finding,
-        status,
-        events: [...finding.events, { status, recordedAt: this.now() }],
-      };
+      const updated = withReview(finding, status, this.now());
       await this.save({
         ...state,
         findings: state.findings.map((candidate) => (candidate.id === id ? updated : candidate)),

@@ -176,7 +176,7 @@ export function evaluateNetworkRisk(evidence: {
         'A socket was observed for a process whose name matches an AI catalog entry. Review its approval status.',
     });
   }
-  if (evidence.newDestinationCount > 0) {
+  if (evidence.decision !== 'allow' && evidence.newDestinationCount > 0) {
     candidates.push({
       ruleId: 'new-public-destination',
       severity: 'low',

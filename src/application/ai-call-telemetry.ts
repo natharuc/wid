@@ -216,6 +216,27 @@ export class AiCallTelemetry {
     });
   }
 
+  // The last value of each counter stays for a day. Without it, the next report of an agent would
+  // bring the deleted counts back.
+  purge(): Promise<number> {
+    return this.serialize(async () => {
+      const { cursors, totals, firstRequests } = await this.store.read();
+      const counted = telemetryAgents.filter(
+        (agent) =>
+          firstRequests?.[agent] !== undefined ||
+          Object.keys(totals).some((key) => key.endsWith(`:${agent}`)),
+      );
+      await this.store.save({
+        version: 1,
+        cursors,
+        totals: {},
+        // Their first request is over, so the next one must not look like it.
+        firstRequests: Object.fromEntries(counted.map((agent) => [agent, null])),
+      });
+      return Object.keys(totals).length;
+    });
+  }
+
   private serialize<T>(action: () => Promise<T>) {
     const pending = this.queue.then(action);
     this.queue = pending.catch(() => {});

@@ -254,6 +254,7 @@ export async function runServer(directory: string) {
         usageAlerts: windows
           ? (days, timezone) => callTelemetry.usageAlerts(days, timezone)
           : undefined,
+        purgeAutomaticUsage: windows ? () => callTelemetry.purge() : undefined,
         configuredTelemetryApplications: windows
           ? async () => {
               const key = await networkFiles.getAccessKey();
@@ -272,11 +273,24 @@ export async function runServer(directory: string) {
     });
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', terminate);
-    const agentTimer = setInterval(setUpAgents, 60_000);
+    // Windows can refuse the private folder for a moment, so a failed setup is tried again.
+    let networkProblem = false;
+    const setUp = () =>
+      void initializeNetwork()
+        .then(
+          () => {
+            networkProblem = false;
+          },
+          async (error) => {
+            if (networkProblem) return;
+            networkProblem = true;
+            await log.write('network_setup_unavailable', diagnosticError(error));
+          },
+        )
+        .finally(setUpAgents);
+    const agentTimer = setInterval(setUp, 60_000);
     agentTimer.unref();
-    void initializeNetwork()
-      .catch(() => log.write('network_setup_unavailable'))
-      .finally(setUpAgents);
+    setUp();
     void backUp();
     aiHistory.start();
     const backupTimer = setInterval(backUp, 2 * 60 * 60 * 1000);

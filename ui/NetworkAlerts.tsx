@@ -31,7 +31,9 @@ export function NetworkAlerts({
 }) {
   return (
     <div className="space-y-4">
-      <NetworkReportWindow value={days} onChange={onDaysChange} />
+      <div>
+        <NetworkReportWindow value={days} onChange={onDaysChange} />
+      </div>
       <ContentAlerts timezone={timezone} days={days} />
       <UsageAlerts days={days} timezone={timezone} />
       <ProtectionFindings timezone={timezone} days={days} />

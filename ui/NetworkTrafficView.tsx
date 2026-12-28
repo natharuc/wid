@@ -6,7 +6,7 @@ import type {
   MachineTrafficInterval,
 } from '../src/domain/machine-network-traffic';
 import { alertTone } from './labels';
-import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import { NetworkReportTable } from './NetworkReportTable';
 import { useNetworkReport } from './useNetworkReport';
 
 const byteUnits = ['B', 'kB', 'MB', 'GB', 'TB', 'PB', 'EB'];
@@ -39,29 +39,22 @@ function Timestamp({ instant, format }: { instant: string; format: Intl.DateTime
   return <time dateTime={instant}>{format.format(new Date(instant))}</time>;
 }
 
-export function NetworkTrafficView({
-  days,
-  onDaysChange,
-  timezone,
-}: {
-  days: ReportDays;
-  onDaysChange: (days: ReportDays) => void;
-  timezone: string;
-}) {
-  const traffic = useNetworkReport<MachineNetworkTrafficReport>(`traffic?days=${days}`);
+export const keptSamples =
+  'WID keeps the last 240 samples, one for each minute. That covers four hours of collection.';
+
+export function NetworkTrafficView({ timezone }: { timezone: string }) {
+  // The longest period, which has every sample that WID keeps.
+  const traffic = useNetworkReport<MachineNetworkTrafficReport>('traffic?days=30');
 
   return (
     <section className="space-y-4" aria-labelledby="traffic-heading">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold" id="traffic-heading">
-            Machine traffic
-          </h2>
-          <p className="text-sm text-base-content/70">
-            Physical adapter counters include traffic from all apps using that adapter.
-          </p>
-        </div>
-        <NetworkReportWindow value={days} onChange={onDaysChange} />
+      <div className="space-y-1">
+        <h2 className="text-lg font-semibold" id="traffic-heading">
+          Machine traffic
+        </h2>
+        <p className="text-sm text-base-content/70">
+          Physical adapter counters include traffic from all apps using that adapter. {keptSamples}
+        </p>
       </div>
       {traffic.loading && <p role="status">Loading traffic measurements…</p>}
       {traffic.failed && (
@@ -92,7 +85,7 @@ export function NetworkTrafficReport({
     return (
       <div className="card bg-base-100 border border-base-content/15">
         <div className="card-body p-4 sm:p-6">
-          <p className="font-medium">No adapter readings in this window.</p>
+          <p className="font-medium">No adapter readings yet.</p>
           <p className="text-sm text-base-content/70">
             Traffic measurement starts when the collector receives consecutive readings from an
             active physical adapter.

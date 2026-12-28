@@ -95,7 +95,7 @@ function connectionEvidence(finding: NetworkFinding): AlertEvidence {
     finding.outboundBytes !== undefined && finding.outboundThresholdBytes !== undefined
       ? `${numberFormat.format(BigInt(finding.outboundBytes))} bytes measured against a ${numberFormat.format(BigInt(finding.outboundThresholdBytes))} byte limit.`
       : finding.newDestinationCount
-        ? `${numberFormat.format(finding.newDestinationCount)} new public ${finding.newDestinationCount === 1 ? 'address' : 'addresses'} in the latest sample.`
+        ? `${numberFormat.format(finding.newDestinationCount)} new public ${finding.newDestinationCount === 1 ? 'address' : 'addresses'} since this notice opened.`
         : '';
   return {
     key: `connection:${finding.application}:${finding.ruleId}`,

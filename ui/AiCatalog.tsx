@@ -13,10 +13,7 @@ interface CatalogReport {
   custom: AiCatalogRule[];
 }
 
-type DraftRule = Omit<AiCatalogRule, 'aliases' | 'domains'> & {
-  aliasesText: string;
-  domainsText: string;
-};
+type DraftRule = Omit<AiCatalogRule, 'aliases'> & { aliasesText: string };
 
 interface CatalogDraft {
   revision: number;
@@ -31,8 +28,8 @@ const categories = {
   'local-inference': 'Local inference',
 } satisfies Record<AiCatalogRule['category'], string>;
 
-function editableRule({ aliases, domains, ...rule }: AiCatalogRule): DraftRule {
-  return { ...rule, aliasesText: aliases.join(', '), domainsText: domains.join(', ') };
+function editableRule({ aliases, ...rule }: AiCatalogRule): DraftRule {
+  return { ...rule, aliasesText: aliases.join(', ') };
 }
 
 function list(value: string) {
@@ -70,17 +67,16 @@ export function AiCatalog() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft) return;
-    const rules = draft.rules.map(({ aliasesText, domainsText, ...rule }) => ({
+    const rules = draft.rules.map(({ aliasesText, ...rule }) => ({
       ...rule,
       aliases: list(aliasesText),
-      domains: list(domainsText),
     }));
     if (rules.some((rule) => rule.aliases.length + rule.domains.length === 0)) {
-      setValidation('Every custom rule requires at least one application alias or domain.');
+      setValidation('Every custom rule requires at least one application alias.');
       return;
     }
-    if (rules.some((rule) => rule.aliases.length > 24 || rule.domains.length > 24)) {
-      setValidation('Each custom rule accepts up to 24 application aliases and 24 domains.');
+    if (rules.some((rule) => rule.aliases.length > 24)) {
+      setValidation('Each custom rule accepts up to 24 application aliases.');
       return;
     }
     setValidation('');
@@ -93,7 +89,7 @@ export function AiCatalog() {
     <section className="space-y-3">
       <div className="flex flex-wrap justify-between items-center gap-3">
         <p className="text-sm text-base-content/70">
-          Current snapshots match exact process aliases. Domain rules require DNS evidence.
+          WID recognizes an application by the exact name of its process.
         </p>
         {catalog && !draft && (
           <button className="btn btn-outline btn-sm" type="button" onClick={startEdit}>
@@ -155,7 +151,7 @@ export function AiCatalog() {
                         service: '',
                         category: 'desktop',
                         aliasesText: '',
-                        domainsText: '',
+                        domains: [],
                       },
                     ],
                   })
@@ -195,7 +191,6 @@ export function AiCatalog() {
             { label: 'Service', cell: (row) => row.service },
             { label: 'Category', cell: (row) => categories[row.category] },
             { label: 'Application aliases', cell: (row) => row.aliases.join(', ') || 'None' },
-            { label: 'Domains', cell: (row) => row.domains.join(', ') || 'None' },
             { label: 'Source', cell: (row) => row.scope },
           ]}
           emptyMessage="No classification rules available."
@@ -263,16 +258,6 @@ function CatalogRuleFields({
           value={rule.aliasesText}
           maxLength={1600}
           onChange={(event) => onChange({ aliasesText: event.target.value })}
-          placeholder="Separate with commas"
-        />
-      </label>
-      <label className="fieldset">
-        <span className="fieldset-legend">Domains</span>
-        <input
-          className="input w-full"
-          value={rule.domainsText}
-          maxLength={6200}
-          onChange={(event) => onChange({ domainsText: event.target.value })}
           placeholder="Separate with commas"
         />
       </label>

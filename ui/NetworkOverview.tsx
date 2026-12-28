@@ -135,7 +135,11 @@ function OverviewIndicators({
   return (
     <>
       <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3">
-        <OverviewMetric label="Snapshots" value={metrics.snapshotCount} detail="Retained samples" />
+        <OverviewMetric
+          label="Snapshots"
+          value={metrics.snapshotCount}
+          detail="At most 240, which is four hours"
+        />
         <OverviewMetric
           label="Observed sockets"
           value={metrics.socketObservations}

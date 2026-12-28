@@ -6,6 +6,7 @@ import { taskPath } from './navigation';
 import { NetworkPurgeConfirmation } from './NetworkPurgeConfirmation';
 import { observationTime } from './NetworkSnapshots';
 import { NetworkReportTable, NetworkReportWindow, type ReportDays } from './NetworkReportTable';
+import { plural } from './format';
 import { alertTone, textTone } from './labels';
 import { Link } from './router';
 import { useNetworkReport } from './useNetworkReport';
@@ -136,8 +137,9 @@ function AiUsageTables({ report, timezone }: { report: AiUsageReport; timezone: 
       />
       <div className="space-y-2">
         <p className="text-sm text-base-content/70">
-          {report.snapshotCount} retained snapshots · {report.unattributed} unclassified socket
-          observations · catalog v{report.catalogVersion}
+          {plural(report.snapshotCount, 'retained snapshot')} ·{' '}
+          {plural(report.unattributed, 'unclassified socket observation')} · catalog v
+          {report.catalogVersion}
         </p>
         <NetworkReportTable
           title="Network observations by AI service"

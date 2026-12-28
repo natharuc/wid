@@ -1,6 +1,6 @@
 import type { AiCatalogRule } from './ai-usage.js';
 
-export const AI_APP_CATALOG_VERSION = 3;
+export const AI_APP_CATALOG_VERSION = 4;
 export const bundledAiRules: readonly AiCatalogRule[] = [
   {
     id: 'chatgpt',
@@ -43,7 +43,7 @@ export const bundledAiRules: readonly AiCatalogRule[] = [
     service: 'Gemini',
     aliases: ['gemini', 'gemini-cli'],
     domains: ['gemini.google.com', 'generativelanguage.googleapis.com'],
-    category: 'browser',
+    category: 'ide-cli',
   },
   {
     id: 'deepseek',

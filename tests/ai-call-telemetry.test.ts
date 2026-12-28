@@ -187,6 +187,37 @@ test('legacy usage suppresses synthetic first-use alerts and cumulative buckets 
   if (alert?.kind === 'hourly-threshold') assert.equal(alert.requests, '100');
 });
 
+test('deleted counts stay deleted and only later requests are counted', async () => {
+  const { telemetry, state } = fixture();
+  const captureStart = Date.parse(at('03:00:00'));
+  const collect = (count: string, end: string) =>
+    telemetry.ingest('gemini', counters([gemini(count, end)], 'gemini-cli'), zone, captureStart);
+  await collect('150', '03:05:00');
+  assert.equal((await telemetry.usageAlerts(1, zone)).length, 2);
+  assert.equal(await telemetry.purge(), 1);
+  assert.deepEqual(await telemetry.usage(90, zone), []);
+  assert.deepEqual(await telemetry.usageAlerts(7, zone), []);
+  // Gemini CLI reports the sum since its start, so its next report holds the deleted requests.
+  await collect('153', '03:06:00');
+  assert.equal((await telemetry.usage(1, zone))[0].requests, '3');
+  assert.deepEqual(await telemetry.usageAlerts(7, zone), []);
+  assert.deepEqual(callTelemetryState.parse(state()).firstRequests, { gemini: null });
+
+  const legacy = fixture({
+    version: 1,
+    cursors: {},
+    totals: { '2026-12-08:codex': { requests: '12', updatedAt: at('02:59:00') } },
+  });
+  await legacy.telemetry.purge();
+  await legacy.telemetry.ingest(
+    'codex',
+    counters([codex('codex.api_request', '1', at('03:01:00'), at('03:02:00'))]),
+    zone,
+    captureStart,
+  );
+  assert.deepEqual(await legacy.telemetry.usageAlerts(7, zone), []);
+});
+
 test('Codex token histograms use sums and add to existing daily request records', async () => {
   const existing = callTelemetryState.parse({
     version: 1,

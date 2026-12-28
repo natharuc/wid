@@ -83,8 +83,8 @@ export function NetworkCollection({
           <div>
             <dt className="text-base-content/70">Retention</dt>
             <dd className="font-medium">
-              {status.retentionDays} {status.retentionDays === 1 ? 'day' : 'days'}, up to 240
-              snapshots
+              The last 240 samples, which is four hours. None older than{' '}
+              {status.retentionDays === 1 ? 'a day' : `${status.retentionDays} days`}.
             </dd>
           </div>
         </dl>

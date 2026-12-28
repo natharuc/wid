@@ -28,7 +28,10 @@ export function inspectAgentPrompt(
     return {
       output: { systemMessage: 'WID skipped this prompt because it exceeds the 64 KiB limit.' },
     };
-  const detections = detectSelectedContent(prompt);
+  // Code is the normal content of a prompt to these agents.
+  const detections = detectSelectedContent(prompt).filter(
+    ({ finding }) => finding.category !== 'source_code',
+  );
   if (!detections.length) return {};
   const categories = [...new Set(detections.map(({ finding }) => finding.category))].map(
     (category) => contentCategoryDetails[category],
