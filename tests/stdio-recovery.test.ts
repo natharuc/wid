@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -132,10 +132,11 @@ function isolatedEnvironment(directory: string) {
 async function connect(
   directory: string,
   args = [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory],
+  command = process.execPath,
 ) {
   const client = new Client({ name: 'wid-recovery-test', version: '1.0.0' });
   const transport = new StdioClientTransport({
-    command: process.execPath,
+    command,
     args,
     env: isolatedEnvironment(directory),
     stderr: 'pipe',
@@ -425,3 +426,67 @@ test('an agent sends nothing to another program that answers in place of the ser
     await rm(directory, { recursive: true });
   }
 });
+
+test(
+  'an open conversation waits for the Windows service while an update replaces its files',
+  { skip: process.platform !== 'win32' && 'The service and its installer exist only on Windows.' },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-update-'));
+    const port = await unusedPort();
+    await new SettingsStore(directory).update((config) => ({ ...config, port }));
+    // The layout of the installer: the runtime folder marks a WID that runs as a service.
+    const runtime = join(directory, 'installation', 'runtime');
+    const program = join(runtime, 'node.exe');
+    const marker = join(runtime, 'Wid.WindowsRuntime.exe');
+    await mkdir(runtime, { recursive: true });
+    await copyFile(process.execPath, program);
+    await writeFile(marker, '');
+    const startService = async () => {
+      const server = createHttpServer((request, response) => {
+        response.setHeader('Content-Type', 'application/json');
+        response.end(
+          request.url === '/health'
+            ? JSON.stringify({ service: 'wid', instanceId: instanceId(directory) })
+            : '[]',
+        );
+      });
+      await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+      return () =>
+        new Promise<void>((done) => {
+          server.close(() => done());
+          server.closeAllConnections();
+        });
+    };
+    let stopService = await startService();
+    let client: Client | undefined;
+    try {
+      const args = [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory];
+      const connected = await connect(directory, args, program);
+      client = connected.client;
+      const { pid } = connected.transport;
+      const contexts = () =>
+        connected.client.callTool({ name: 'wid_list_contexts', arguments: {} });
+      assert.deepEqual(decode(await contexts()), []);
+
+      // Windows Installer moves the program that is in use and puts the new files in its place.
+      await stopService();
+      await rename(program, join(directory, 'replaced.exe'));
+      await rm(marker);
+      await copyFile(process.execPath, program);
+      const during = contexts();
+      await new Promise((done) => setTimeout(done, 3000));
+      assert.equal(await backendRunning(`http://127.0.0.1:${port}`), false);
+      assert.equal(await exists(join(directory, 'logs')), false, 'It must not start a server.');
+      await writeFile(marker, '');
+      stopService = await startService();
+      assert.deepEqual(decode(await during), []);
+      assert.deepEqual(decode(await contexts()), []);
+      assert.equal(connected.transport.pid, pid);
+    } finally {
+      await client?.close();
+      await stopService();
+      await stopBackend(`http://127.0.0.1:${port}`, directory);
+      await rm(directory, { recursive: true, maxRetries: 10, retryDelay: 200 });
+    }
+  },
+);

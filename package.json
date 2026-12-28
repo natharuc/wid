@@ -1,6 +1,6 @@
 {
   "name": "wid-diary",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "A journal of your work with AI agents and the AI use of your whole computer, in one place. MCP server and local dashboard.",
   "keywords": [
     "mcp",

@@ -20,7 +20,7 @@ WID with sample data.
 
 Download [wid-windows-x64.msi](https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi). It installs WID and a Windows service that runs it while you are signed in, starts it again after a failure and installs new signed versions.
 
-The installer is signed with WID's own certificate, which Windows does not know. Before the first installation, [check the signature and add the certificate](packaging/windows/README.md#first-installation). Automatic updates need the certificate too. Agent conversations that are open during an update lose WID, so open new ones afterwards.
+The installer is signed with WID's own certificate, which Windows does not know. Before the first installation, [check the signature and add the certificate](packaging/windows/README.md#first-installation). Automatic updates need the certificate too. Agent conversations that are open during an update keep WID. Only an update from 0.13 or an earlier version ends WID in them, so open new ones after it.
 
 The installer does not add a `wid` command. To use the commands on this page, define it first in PowerShell:
 

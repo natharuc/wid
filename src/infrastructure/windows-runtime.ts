@@ -4,17 +4,15 @@ import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
-const installedRuntime = join(dirname(process.execPath), 'Wid.WindowsRuntime.exe');
+const onWindows = process.platform === 'win32';
+const packagedRuntime = join(dirname(process.execPath), 'Wid.WindowsRuntime.exe');
+// An open conversation keeps its process while an update replaces this file, so WID looks once.
+const installedRuntime = onWindows && existsSync(packagedRuntime) ? packagedRuntime : undefined;
 
-export function windowsRuntimeExecutable() {
-  if (process.platform !== 'win32') return undefined;
-  if (existsSync(installedRuntime)) return installedRuntime;
-  return process.env.WID_WINDOWS_RUNTIME_EXE;
-}
+export const windowsRuntimeExecutable = () =>
+  onWindows ? (installedRuntime ?? process.env.WID_WINDOWS_RUNTIME_EXE) : undefined;
 
-export function usesWindowsService() {
-  return process.platform === 'win32' && existsSync(installedRuntime);
-}
+export const usesWindowsService = () => installedRuntime !== undefined;
 
 // Node.js gives the program without links, so the folder of the runtime needs the same form.
 const windowsPackage = resolve(

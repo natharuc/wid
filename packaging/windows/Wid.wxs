@@ -5,6 +5,10 @@
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of WID is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Open agent sessions run the MCP process of WID, and an update must not end them. Windows
+         deletes the program that they still use at the next restart, and nothing else needs one. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
     <Property Id="WID_OWNER_SID" Secure="yes">
       <RegistrySearch Id="ExistingWidOwner" Root="HKLM" Key="Software\WID\Service"
                       Name="OwnerSid" Type="raw" Bitness="always64" />

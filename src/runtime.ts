@@ -151,7 +151,7 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
   await log?.write('background_start_timeout');
   if (managedByWindows) {
     throw new Error(
-      'The WID Windows service did not become ready. Check its status in Windows Services.',
+      'WID does not answer. Its Windows service can be installing an update, so try again in a minute. If it still does not answer, check the WID service in Windows Services.',
     );
   }
   throw new Error(
