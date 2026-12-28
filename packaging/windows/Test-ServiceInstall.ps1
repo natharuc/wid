@@ -10,14 +10,33 @@ if (Get-Service -Name 'WID' -ErrorAction SilentlyContinue) {
 }
 
 $package = (Resolve-Path -LiteralPath $MsiPath).ProviderPath
+$payload = Join-Path (Split-Path -Parent $package) 'payload'
 $windowsInstaller = Join-Path $env:WINDIR 'System32\msiexec.exe'
-function Invoke-Msi([string] $operation, [string] $file = $package) {
+function Invoke-Msi([string] $operation, [string] $file) {
     $action = Start-Process -FilePath $windowsInstaller -ArgumentList @($operation,"`"$file`"",'/qn','/norestart') -WindowStyle Hidden -PassThru
     if (!$action.WaitForExit(120000)) {
         $action.Kill()
         throw "Windows Installer did not finish operation $operation within two minutes."
     }
     if ($action.ExitCode -notin @(0,3010)) { throw "Windows Installer failed with exit code $($action.ExitCode)." }
+}
+
+# WID updates itself as the system, so this does it too.
+function Update-Wid([string] $file) {
+    $name = "wid-update-$([guid]::NewGuid().ToString('N'))"
+    $action = New-ScheduledTaskAction -Execute $windowsInstaller -Argument "/i `"$file`" /qn /norestart"
+    [void](Register-ScheduledTask -TaskName $name -Action $action -User 'SYSTEM' -RunLevel Highest)
+    try {
+        Start-ScheduledTask -TaskName $name
+        $deadline = [DateTime]::UtcNow.AddMinutes(3)
+        # The scheduler gives these numbers to a task that has not ended.
+        do {
+            if ([DateTime]::UtcNow -gt $deadline) { throw 'The update did not finish within three minutes.' }
+            Start-Sleep -Milliseconds 250
+            $result = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+        } while ($result -in @(267009,267011,267045))
+        if ($result -notin @(0,3010)) { throw "The update failed with exit code $result." }
+    } finally { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
 }
 
 # For Windows Installer, the same files with another product code are the next version.
@@ -51,9 +70,46 @@ function Open-AgentSession {
 function Read-AgentSession($session) {
     $line = $session.StandardOutput.ReadLine()
     if (!$line) { throw 'The open agent session lost WID.' }
-    $report = $line | ConvertFrom-Json
-    if ($report.answer -ne 'ok') { throw "WID answered the agent session with: $($report.answer)" }
-    return $report
+    return $line | ConvertFrom-Json
+}
+
+function Read-Files([string] $folder) {
+    $folder = (Resolve-Path -LiteralPath $folder).ProviderPath
+    foreach ($part in @('app', 'runtime')) {
+        foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $folder $part), '*', 'AllDirectories')) {
+            "$($file.Substring($folder.Length)) $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file))))"
+        }
+    }
+}
+
+# The agents go on while WID is updated. None of their calls may fail, and nothing may get lost.
+function Test-Update([string] $file, [string] $from) {
+    $script:session = Open-AgentSession
+    $before = Read-AgentSession $session
+    Update-Wid $file
+    $script:installed = $file
+    (Get-Service -Name 'WID').WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
+    if ($session.HasExited) { throw 'The update closed the open agent session.' }
+    $session.StandardInput.WriteLine()
+    $report = Read-AgentSession $session
+    Write-Output "Update from $from, as seen by the agents: $($report | ConvertTo-Json -Compress -Depth 4)"
+    if ($report.processId -ne $before.processId) { throw 'The agent session had to start WID again.' }
+    if ($report.failures) { throw 'The update made calls of the agents fail.' }
+    # Many agents end a call that takes a minute, and many computers are slower than this one.
+    if ($report.longestMs.wait -gt 20000) { throw 'The update made the agents wait too long.' }
+
+    $changes = @(Compare-Object (Read-Files $payload) (Read-Files $installation))
+    if ($changes) { throw "The update did not install the files of the package: $(($changes | Select-Object -First 5).InputObject -join ', ')" }
+    # Windows Installer keeps a file that was changed after it was created.
+    $kept = @(Get-ChildItem -LiteralPath $installation -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $_.CreationTimeUtc })
+    if ($kept) { throw "The next update could not replace $($kept[0].FullName)." }
+    $servers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe'" |
+        Where-Object { $_.ExecutablePath -like "$installation\*" -and $_.CommandLine -notmatch ' mcp ' })
+    if ($servers.Count -ne 1 -or $servers[0].CommandLine -notmatch ' service-run$') {
+        throw 'Only the Windows service can run the WID server after an update.'
+    }
+    $atRestart = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations
+    if ($atRestart -like "*$installation\*") { throw 'The next restart of Windows would change the new files.' }
 }
 
 $agentFile = Join-Path $env:USERPROFILE '.codex\config.toml'
@@ -65,8 +121,13 @@ foreach ($file in @($agentFile, $claudeSettings, $claudeRules)) {
 [void](New-Item -ItemType Directory -Path (Split-Path -Parent $claudeRules) -Force)
 Set-Content -LiteralPath $claudeSettings -Value '{"mine":{"one":1}}' -Encoding ascii
 Set-Content -LiteralPath $claudeRules -Value '# Mine' -Encoding ascii
+# An update starts from what people have, and not from this build.
+$published = Join-Path ([IO.Path]::GetTempPath()) "wid-published-$([guid]::NewGuid().ToString('N')).msi"
+$next = Join-Path ([IO.Path]::GetTempPath()) "wid-next-$([guid]::NewGuid().ToString('N')).msi"
+Invoke-WebRequest -Uri 'https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi' -OutFile $published -TimeoutSec 60 -MaximumRetryCount 3 -RetryIntervalSec 5
 try {
-    Invoke-Msi '/i'
+    $installed = $published
+    Invoke-Msi '/i' $published
     $service = Get-Service -Name 'WID'
     $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
     $owner = (Get-ItemProperty -LiteralPath 'HKLM:\Software\WID\Service' -Name OwnerSid).OwnerSid
@@ -89,30 +150,15 @@ try {
     }
     Write-Output 'Verified installation of the WID Windows service and its restart policy.'
 
-    $session = Open-AgentSession
-    $before = Read-AgentSession $session
-    $next = Join-Path ([IO.Path]::GetTempPath()) "wid-next-$([guid]::NewGuid().ToString('N')).msi"
+    Test-Update $package 'the published version'
     New-NextPackage $next
-    Invoke-Msi '/i' $next
-    $package = $next
-    (Get-Service -Name 'WID').WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
-    if ($session.HasExited) { throw 'The update closed the open agent session.' }
-    $session.StandardInput.WriteLine()
-    $after = Read-AgentSession $session
-    if ($after.processId -ne $before.processId) { throw 'The agent session had to start WID again.' }
-    $servers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe'" |
-        Where-Object { $_.ExecutablePath -like "$installation\*" -and $_.CommandLine -notmatch ' mcp ' })
-    if ($servers.Count -ne 1 -or $servers[0].CommandLine -notmatch ' service-run$') {
-        throw 'Only the Windows service can run the WID server after an update.'
-    }
-    $atRestart = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations
-    if ($atRestart -like "*$installation\*") { throw 'The next restart of Windows would change the new files.' }
-    Write-Output "Verified that an open agent session keeps WID through an update. Answers during it: $($after.during | ConvertTo-Json -Compress)"
+    Test-Update $next 'this build'
+    Write-Output 'Verified that agents use WID without a failure while it is updated.'
 } finally {
     if ($session -and !$session.HasExited) { $session.Kill($true) }
-    if (Get-Service -Name 'WID' -ErrorAction SilentlyContinue) { Invoke-Msi '/x' }
+    if (Get-Service -Name 'WID' -ErrorAction SilentlyContinue) { Invoke-Msi '/x' $installed }
     if (Get-Service -Name 'WID' -ErrorAction SilentlyContinue) { throw 'The test service was not removed.' }
-    if ($next) { Remove-Item -LiteralPath $next }
+    Remove-Item -LiteralPath $published, $next -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $agentFile) { throw 'The removal of WID left a file that it created for an agent.' }
     $settings = Get-Content -LiteralPath $claudeSettings -Raw | ConvertFrom-Json | ConvertTo-Json -Compress
     if ($settings -ne '{"mine":{"one":1}}' -or (Get-Content -LiteralPath $claudeRules -Raw).Trim() -ne '# Mine') {

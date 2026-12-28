@@ -709,6 +709,28 @@ test('the checks before each prompt follow WID to another folder', () =>
     assert.deepEqual(await commands('codex', 'UserPromptSubmit'), [foreign]);
   }));
 
+test('a conversation from an earlier version uses the settings of a later one', () =>
+  temporaryHome(async ({ settings, write }) => {
+    const later = {
+      port: 4400,
+      claudeContentProtection: 'block-critical',
+      agents: { codex: true, later: { mode: 'new' } },
+      switchedAgents: ['later'],
+      timezone: 'Mars/Olympus_Mons',
+    };
+    await write('data/settings.json', JSON.stringify(later));
+    await assert.rejects(settings.read());
+    assert.equal(await settings.readPort(), 4400);
+    assert.deepEqual(await settings.readForPromptCheck(), {
+      port: 4400,
+      codexContentProtection: 'off',
+      claudeContentProtection: 'block-critical',
+    });
+    // A mode that this version does not know must not turn the check off without a word.
+    await write('data/settings.json', JSON.stringify({ claudeContentProtection: 'later' }));
+    await assert.rejects(settings.readForPromptCheck());
+  }));
+
 test('damaged settings are kept aside, and WID can still start and leave the agents', () =>
   temporaryHome(async ({ home, settings, manager, write, read }) => {
     await write('.claude/projects/one/two.jsonl');
@@ -722,7 +744,7 @@ test('damaged settings are kept aside, and WID can still start and leave the age
       await manager.setEnabled('claude', true);
       await write('data/settings.json', damage);
       await assert.rejects(settings.read());
-      assert.equal((await settings.readOrDefaults()).port, 4318);
+      assert.equal(await settings.readPort(), 4318);
       const damagedFile = await settings.replaceDamaged();
       assert.equal(await read(join('data', damagedFile!)), damage);
       assert.equal((await settings.read()).damagedFile, damagedFile);

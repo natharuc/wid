@@ -28,6 +28,9 @@ import {
   type WorkGateway,
 } from './views.js';
 
+// The configuration of the agents names this one, for the check before each prompt.
+export const promptCheckTool = 'wid_check_local_prompt';
+
 const identity = { sessionId: sourceSchema.shape.sessionId, chatUrl: sourceSchema.shape.chatUrl };
 const estimateSchema = z.object({
   taskId: identifierSchema,
@@ -205,7 +208,7 @@ export function makeMcp(
   );
   if (protectPrompt) {
     server.registerTool(
-      'wid_check_local_prompt',
+      promptCheckTool,
       {
         description:
           'Run the configured local UserPromptSubmit check. Returns a decision without including the prompt.',

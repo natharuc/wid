@@ -89,7 +89,7 @@ async function publish(
 }
 
 export async function runPromptProtectionHook(agent: PromptProtectionAgent, directory: string) {
-  const settings = await new SettingsStore(directory).read();
+  const settings = await new SettingsStore(directory).readForPromptCheck();
   const mode = settings[promptProtectionSetting[agent]];
   if (mode === 'off') return {};
   let input: unknown;
@@ -122,7 +122,7 @@ export async function checkMcpPrompt(
   directory: string,
   prompt: string,
 ) {
-  const settings = await new SettingsStore(directory).read();
+  const settings = await new SettingsStore(directory).readForPromptCheck();
   const mode = settings[promptProtectionSetting[agent]];
   // The prompt does not wait for this.
   if (mode !== 'off') void reportCheck(agent, directory, settings.port);

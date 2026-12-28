@@ -1,8 +1,9 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="WID" Manufacturer="WID" Version="$(var.Version)" Scope="perMachine"
            UpgradeCode="9C78B6DD-06D1-411A-9BEC-AA74BCA2937F">
-    <!-- The official package replaces a local build of the same version. -->
-    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+    <!-- The official package replaces a local build of the same version. The earlier version goes
+         last, so an update stops WID only while it replaces the files that changed. -->
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of WID is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <!-- Open agent sessions run the MCP process of WID, and an update must not end them. Windows

@@ -22,9 +22,7 @@ export function composition(directory: string) {
   return { settings, agents: new AgentManager(settings, cliPath) };
 }
 export async function serviceUrl(directory: string) {
-  // The server replaces damaged settings when it starts.
-  const { port } = await new SettingsStore(directory).readOrDefaults();
-  return `http://127.0.0.1:${port}`;
+  return `http://127.0.0.1:${await new SettingsStore(directory).readPort()}`;
 }
 
 // Another program can listen on the port while WID is stopped. The answer proves that the service
@@ -138,7 +136,8 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
     });
     child.unref();
   }
-  const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+  // Many agents end a call that takes a minute.
+  const deadline = Date.now() + (options.timeoutMs ?? 50_000);
   while (Date.now() < deadline) {
     await requireRunning(directory);
     if (failure) throw failure;

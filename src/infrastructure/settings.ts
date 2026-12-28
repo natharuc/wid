@@ -44,6 +44,14 @@ export const settingsSchema = z.object({
   damagedFile: z.string().optional(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
+// A conversation can be open since an earlier version and find the settings of a later one, so it
+// looks at nothing else.
+const portSchema = settingsSchema.pick({ port: true });
+const promptCheckSchema = settingsSchema.pick({
+  port: true,
+  codexContentProtection: true,
+  claudeContentProtection: true,
+});
 export function defaultDataDir() {
   return (
     process.env.WID_DATA_DIR ??
@@ -104,15 +112,23 @@ export class SettingsStore {
   constructor(readonly directory: string) {
     this.path = join(directory, 'settings.json');
   }
-  async read(): Promise<Settings> {
-    const content = await readOptional(this.path);
-    return settingsSchema.parse(content ? JSON.parse(content) : {});
+  private async content(): Promise<unknown> {
+    return JSON.parse((await readOptional(this.path)) || '{}');
   }
-  async readOrDefaults(): Promise<Settings> {
-    return this.read().catch((error) => {
+  async read(): Promise<Settings> {
+    return settingsSchema.parse(await this.content());
+  }
+  // The server replaces damaged settings when it starts, and then it uses the usual port.
+  async readPort(): Promise<number> {
+    try {
+      return portSchema.parse(await this.content()).port;
+    } catch (error) {
       if (!isDamage(error)) throw error;
-      return settingsSchema.parse({});
-    });
+      return portSchema.parse({}).port;
+    }
+  }
+  async readForPromptCheck() {
+    return promptCheckSchema.parse(await this.content());
   }
   // Something outside of WID damaged the file, for example a power failure. It is kept aside, and
   // WID starts with its usual settings.

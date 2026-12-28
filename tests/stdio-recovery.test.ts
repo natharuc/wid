@@ -7,12 +7,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer as createNetServer } from 'node:net';
-import { createServer as createHttpServer } from 'node:http';
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
+import { text } from 'node:stream/consumers';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
 import { JournalKey } from '../src/infrastructure/journal-key.js';
 import { NetworkFiles } from '../src/infrastructure/network-files.js';
@@ -161,6 +167,45 @@ function textOf(result: unknown) {
 function decode<T>(result: unknown): T {
   assert.notEqual((result as { isError?: boolean }).isError, true, textOf(result));
   return JSON.parse(textOf(result)) as T;
+}
+
+interface Call {
+  id: number;
+  method: string;
+  params: { name: string; arguments: Record<string, unknown> };
+}
+interface Exchange {
+  request: IncomingMessage;
+  response: ServerResponse;
+  body: string;
+}
+const says = (value: unknown) => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
+
+// Stands for the installed service. A test that gives no result has answered by itself.
+async function fakeService(
+  directory: string,
+  port: number,
+  answer: (call: Call, exchange: Exchange) => unknown,
+  prove?: (challenge: string) => Promise<string>,
+) {
+  const server = createHttpServer(async (request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/health') {
+      const proof = await prove?.(String(request.headers['x-wid-challenge']));
+      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory), proof }));
+      return;
+    }
+    const body = await text(request);
+    const call = JSON.parse(body) as Call;
+    const result = answer(call, { request, response, body });
+    if (result) response.end(JSON.stringify({ jsonrpc: '2.0', id: call.id, result }));
+  });
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  return () =>
+    new Promise<void>((done) => {
+      server.close(() => done());
+      server.closeAllConnections();
+    });
 }
 
 async function session() {
@@ -327,17 +372,11 @@ test('HTTP application failures are reported once without transport recovery ret
   await new SettingsStore(directory).update((config) => ({ ...config, port }));
   let requests = 0;
   let status = 400;
-  const server = createHttpServer((request, response) => {
-    response.setHeader('Content-Type', 'application/json');
-    if (request.url === '/health') {
-      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory) }));
-      return;
-    }
+  const stopService = await fakeService(directory, port, (_call, { response }) => {
     requests++;
     response.statusCode = status;
     response.end(JSON.stringify({ error: 'Fixture rejected the application request.' }));
   });
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
   let client: Client | undefined;
   try {
     client = (await connect(directory)).client;
@@ -350,9 +389,7 @@ test('HTTP application failures are reported once without transport recovery ret
     }
   } finally {
     await client?.close();
-    await new Promise<void>((done, reject) =>
-      server.close((error) => (error ? reject(error) : done())),
-    );
+    await stopService();
     await rm(directory, { recursive: true });
   }
 });
@@ -363,30 +400,14 @@ test('a lost mutation response keeps the exact payload and transport retries are
   await new SettingsStore(directory).update((config) => ({ ...config, port }));
   const received: string[] = [];
   let failAll = false;
-  const server = createHttpServer((request, response) => {
-    response.setHeader('Content-Type', 'application/json');
-    if (request.url === '/health') {
-      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory) }));
-      return;
-    }
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (chunk) => {
-      body += chunk;
-    });
-    request.on('end', () => {
-      received.push(body);
-      if (received.length === 1 || failAll) {
-        response.destroy();
-        return;
-      }
-      response.end(JSON.stringify({ receivedKey: JSON.parse(body).input.idempotencyKey }));
-    });
+  const stopService = await fakeService(directory, port, (call, { response, body }) => {
+    received.push(body);
+    if (received.length === 1 || failAll) return void response.destroy();
+    return says({ receivedKey: call.params.arguments.idempotencyKey });
   });
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
   let client: Client | undefined;
   const input = {
-    taskId: '11111111-1111-4111-8111-111111111111',
+    taskId: 12,
     kind: 'progressed',
     note: 'A checkpoint with an immutable retry identity.',
     idempotencyKey: 'recovery:lost-response',
@@ -400,7 +421,10 @@ test('a lost mutation response keeps the exact payload and transport retries are
     assert.equal(result.receivedKey, input.idempotencyKey);
     assert.equal(received.length, 2);
     assert.equal(received[0], received[1]);
-    assert.equal(JSON.parse(received[0]).source.sessionId, input.sessionId);
+    assert.deepEqual(JSON.parse(received[0]).params, {
+      name: 'wid_record_event',
+      arguments: input,
+    });
     failAll = true;
     const failed = await client.callTool({
       name: 'wid_record_event',
@@ -411,9 +435,7 @@ test('a lost mutation response keeps the exact payload and transport retries are
     assert.equal(received[2], received[3]);
   } finally {
     await client?.close();
-    await new Promise<void>((done, reject) =>
-      server.close((error) => (error ? reject(error) : done())),
-    );
+    await stopService();
     await rm(directory, { recursive: true });
   }
 });
@@ -426,37 +448,100 @@ test('an agent sends nothing to another program that answers in place of the ser
   await key.provision();
   let trusted = true;
   const received: string[] = [];
-  const server = createHttpServer(async (request, response) => {
-    response.setHeader('Content-Type', 'application/json');
-    if (request.url === '/health') {
-      const proof = await key.prove(trusted ? String(request.headers['x-wid-challenge']) : 'old');
-      response.end(JSON.stringify({ service: 'wid', instanceId: instanceId(directory), proof }));
-      return;
-    }
-    received.push(`${request.url} ${request.headers.authorization}`);
-    response.end('[]');
-  });
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
-  let client: Client | undefined;
+  const stopService = await fakeService(
+    directory,
+    port,
+    (_call, { request }) => {
+      received.push(`${request.url} ${request.headers.authorization}`);
+      return says([]);
+    },
+    (challenge) => key.prove(trusted ? challenge : 'old'),
+  );
+  const clients: Client[] = [];
+  const open = async () => {
+    const { client } = await connect(directory);
+    clients.push(client);
+    return client;
+  };
+  const contexts = (client: Client) =>
+    client.callTool({ name: 'wid_list_contexts', arguments: {} });
   try {
-    client = (await connect(directory)).client;
-    assert.deepEqual(
-      decode(await client.callTool({ name: 'wid_list_contexts', arguments: {} })),
-      [],
-    );
-    assert.deepEqual(received, [`/api/agent/codex/contexts Bearer ${await key.read()}`]);
+    const client = await open();
+    assert.deepEqual(decode(await contexts(client)), []);
+    assert.deepEqual(received, [`/mcp/codex Bearer ${await key.read()}`]);
     // Another program takes the port while the agent session stays open.
     trusted = false;
-    const refused = await client.callTool({ name: 'wid_list_contexts', arguments: {} });
-    assert.equal(refused.isError, true);
-    assert.match(textOf(refused), /Another application/);
-    await assert.rejects(connect(directory), /Another application/);
+    const later = await open();
+    assert.ok((await later.listTools()).tools.some(({ name }) => name === 'wid_list_contexts'));
+    for (const refused of [await contexts(client), await contexts(later)]) {
+      assert.equal(refused.isError, true);
+      assert.match(textOf(refused), /Another application/);
+    }
     assert.equal(received.length, 1);
   } finally {
+    for (const client of clients) await client.close();
+    await stopService();
+    await rm(directory, { recursive: true });
+  }
+});
+
+test('an open conversation gets the tools and the rules of the version that an update installs', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-later-version-'));
+  const port = await unusedPort();
+  await new SettingsStore(directory).update((config) => ({ ...config, port }));
+  const tool = (name: string, properties = {}) => ({
+    name,
+    inputSchema: { type: 'object', properties },
+  });
+  const versions = {
+    '1.0.0': [tool('wid_get_task', { taskId: { type: 'string' } })],
+    '2.0.0': [tool('wid_get_task', { taskId: { type: 'integer' } }), tool('wid_plan_week')],
+    // Nothing changes for the agents.
+    '3.0.0': [tool('wid_get_task', { taskId: { type: 'integer' } }), tool('wid_plan_week')],
+  };
+  let version: keyof typeof versions = '1.0.0';
+  const stopService = await fakeService(directory, port, (call, { response }) => {
+    response.setHeader('X-WID-Version', version);
+    return call.method === 'tools/list'
+      ? { tools: versions[version] }
+      : says({ version, received: call.params });
+  });
+  let client: Client | undefined;
+  try {
+    const connected = await connect(directory);
+    client = connected.client;
+    const { pid } = connected.transport;
+    let changes = 0;
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => void changes++);
+    const names = async () =>
+      (await connected.client.listTools()).tools
+        .map(({ name }) => name)
+        .filter((name) => name !== 'wid_check_local_prompt');
+    const call = async (name: string, input: Record<string, unknown>) =>
+      decode(await connected.client.callTool({ name, arguments: input }));
+    assert.deepEqual(await names(), ['wid_get_task']);
+    await call('wid_get_task', { taskId: 'a' });
+    assert.equal(changes, 0);
+
+    version = '2.0.0';
+    // This version refuses such an input. The installed one decides.
+    const request = { name: 'wid_get_task', arguments: { taskId: 7, later: { input: true } } };
+    assert.deepEqual(await call(request.name, request.arguments), { version, received: request });
+    await waitFor(async () => changes === 1, 'The agent did not hear about the new tools.');
+    assert.deepEqual(await names(), ['wid_get_task', 'wid_plan_week']);
+    assert.deepEqual(await call('wid_plan_week', {}), {
+      version,
+      received: { name: 'wid_plan_week', arguments: {} },
+    });
+
+    version = '3.0.0';
+    await call('wid_plan_week', {});
+    await call('wid_plan_week', {});
+    assert.equal(changes, 1);
+    assert.equal(connected.transport.pid, pid);
+  } finally {
     await client?.close();
-    await new Promise<void>((done, reject) =>
-      server.close((error) => (error ? reject(error) : done())),
-    );
+    await stopService();
     await rm(directory, { recursive: true });
   }
 });
@@ -468,38 +553,29 @@ test(
     const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-update-'));
     const port = await unusedPort();
     await new SettingsStore(directory).update((config) => ({ ...config, port }));
-    // The layout of the installer: the runtime folder marks a WID that runs as a service.
+    // The layout of the installer. These programs mark a WID that runs as a service.
     const runtime = join(directory, 'installation', 'runtime');
     const program = join(runtime, 'node.exe');
     const marker = join(runtime, 'Wid.WindowsRuntime.exe');
     await mkdir(runtime, { recursive: true });
     await copyFile(process.execPath, program);
     await writeFile(marker, '');
-    const startService = async () => {
-      const server = createHttpServer((request, response) => {
-        response.setHeader('Content-Type', 'application/json');
-        response.end(
-          request.url === '/health'
-            ? JSON.stringify({ service: 'wid', instanceId: instanceId(directory) })
-            : '[]',
-        );
-      });
-      await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
-      return () =>
-        new Promise<void>((done) => {
-          server.close(() => done());
-          server.closeAllConnections();
-        });
-    };
+    await writeFile(join(runtime, '..', 'Wid.Service.exe'), '');
+    const startService = () => fakeService(directory, port, () => says([]));
     let stopService = await startService();
-    let client: Client | undefined;
-    try {
+    const clients: Client[] = [];
+    const open = async () => {
       const args = [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory];
       const connected = await connect(directory, args, program);
-      client = connected.client;
-      const { pid } = connected.transport;
-      const contexts = () =>
-        connected.client.callTool({ name: 'wid_list_contexts', arguments: {} });
+      clients.push(connected.client);
+      return {
+        ...connected,
+        contexts: () => connected.client.callTool({ name: 'wid_list_contexts', arguments: {} }),
+      };
+    };
+    try {
+      const { transport, contexts } = await open();
+      const { pid } = transport;
       assert.deepEqual(decode(await contexts()), []);
 
       // Windows Installer moves the program that is in use and puts the new files in its place.
@@ -507,17 +583,22 @@ test(
       await rename(program, join(directory, 'replaced.exe'));
       await rm(marker);
       await copyFile(process.execPath, program);
-      const during = contexts();
+      const during = [contexts()];
+      // An agent gives a server only a few seconds to start, so this one cannot wait to do it.
+      const opened = await open();
+      const { tools } = await opened.client.listTools();
+      assert.ok(tools.some(({ name }) => name === 'wid_record_event'));
+      during.push(opened.contexts());
       await new Promise((done) => setTimeout(done, 3000));
       assert.equal(await backendRunning(`http://127.0.0.1:${port}`), false);
       assert.equal(await exists(join(directory, 'logs')), false, 'It must not start a server.');
       await writeFile(marker, '');
       stopService = await startService();
-      assert.deepEqual(decode(await during), []);
+      for (const answer of await Promise.all(during)) assert.deepEqual(decode(answer), []);
       assert.deepEqual(decode(await contexts()), []);
-      assert.equal(connected.transport.pid, pid);
+      assert.equal(transport.pid, pid);
     } finally {
-      await client?.close();
+      for (const client of clients) await client.close();
       await stopService();
       await stopBackend(`http://127.0.0.1:${port}`, directory);
       await rm(directory, { recursive: true, maxRetries: 10, retryDelay: 200 });

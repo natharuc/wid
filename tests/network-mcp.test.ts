@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { join, resolve, win32 } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import express from 'express';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -20,6 +21,12 @@ import { SettingsStore } from '../src/infrastructure/settings.js';
 import { makeMcp } from '../src/interface/mcp.js';
 import type { WorkGateway } from '../src/interface/views.js';
 import { NetworkMcpAccess, networkMcpAggregate } from '../src/interface/network-mcp.js';
+import { NetworkBrowserSessions } from '../src/interface/network-browser-sessions.js';
+import { createApp } from '../src/interface/http.js';
+import { AgentManager } from '../src/infrastructure/agents.js';
+import type { NetworkSnapshots } from '../src/application/network-snapshots.js';
+import type { TaskMessages } from '../src/application/task-messages.js';
+import type { WorkService } from '../src/application/work-service.js';
 import { instanceId } from '../src/runtime.js';
 
 const timezone = 'America/Sao_Paulo';
@@ -221,51 +228,46 @@ if (Test-Path -LiteralPath $fixture) { throw 'MCP fixture cleanup incomplete.' }
 }
 
 test(
-  'stdio queries owner-authorized routes only and live revocation denies a listed tool',
+  'only the network tools carry the owner key, and a revocation denies a listed tool',
   { skip: process.platform !== 'win32', timeout: 35_000 },
   async () => {
     const directory = await mkdtemp(join(resolve('node_modules'), '.wid-network-mcp-test-'));
     const files = new NetworkFiles(directory);
     const privateDirectory = new PrivateNetworkDirectory(directory);
     const access = new NetworkMcpAccess(privateDirectory);
-    let networkKey: string | undefined;
-    let enabled = true;
-    let unauthenticatedRequests = 0;
-    const workAuthorizations: (string | undefined)[] = [];
     const journalKey = new JournalKey(directory);
-    let reportCalls = 0;
-    const aggregate = await emptyNetworkReport();
-    const backend = createServer((req, res) => {
-      const send = (value: unknown, status = 200) => {
-        res.writeHead(status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(value));
-      };
-      if (req.url === '/health')
-        return void journalKey
-          .prove(String(req.headers['x-wid-challenge']))
-          .then((proof) => send({ service: 'wid', instanceId: instanceId(directory), proof }));
-      if (req.url === '/api/agent/codex/contexts') {
-        workAuthorizations.push(req.headers.authorization);
-        return send([]);
-      }
-      if (!req.url?.startsWith('/api/network/agent/codex/')) return send({}, 404);
-      if (!networkKey || req.headers.authorization !== `Bearer ${networkKey}`) {
-        unauthenticatedRequests++;
-        return send({}, 401);
-      }
-      void access.grants('codex').then(
-        (granted) => {
-          if (req.url?.endsWith('/access')) return send({ granted: enabled && granted });
-          if (!enabled || !granted) return send({}, 403);
-          if (req.url === '/api/network/agent/codex/network?days=1') {
-            reportCalls++;
-            return send(aggregate);
-          }
-          return send({}, 404);
-        },
-        () => send({}, 500),
-      );
+    const settings = new SettingsStore(directory);
+    let enabled = true;
+    const app = createApp({
+      work: { contexts: async () => [] } as unknown as WorkService,
+      messages: {} as TaskMessages,
+      settings,
+      agents: new AgentManager(settings, '/wid/cli.js', directory),
+      webPath: directory,
+      instanceId: instanceId(directory),
+      access: {
+        authorizes: async (header) =>
+          (await journalKey.authorizes(header)) || (await files.authorizes(header)),
+        prove: (challenge) => journalKey.prove(challenge),
+        browserSessions: new NetworkBrowserSessions(async () => false),
+      },
+      network: {
+        network: { list: async () => [] } as unknown as NetworkSnapshots,
+        authorizes: (header) => files.authorizes(header),
+        timezone: async () => timezone,
+        agentAccess: access,
+        agentEnabled: async () => enabled,
+      },
     });
+    const received: { authorization?: string; body: string }[] = [];
+    const observed = express().use('/mcp', express.json(), (req, _res, next) => {
+      received.push({ authorization: req.get('authorization'), body: JSON.stringify(req.body) });
+      next();
+    });
+    const backend = createServer(observed.use(app));
+    // Who asked for a tool, or for the list of them.
+    const keysOf = (request: string) =>
+      received.filter(({ body }) => body.includes(request)).map((call) => call.authorization);
     const connect = async () => {
       const client = new Client({ name: 'test', version: '1' });
       await client.connect(
@@ -291,7 +293,12 @@ test(
       backend.listen(0, '127.0.0.1');
       await once(backend, 'listening');
       const port = (backend.address() as AddressInfo).port;
-      await new SettingsStore(directory).update((settings) => ({ ...settings, port }));
+      await settings.update((current) => ({
+        ...current,
+        port,
+        agents: { ...current.agents, codex: true },
+      }));
+      const ownerless = `Bearer ${await journalKey.provision()}`;
       assert.deepEqual(await access.read(), { version: 1, agents: [] });
       assert.equal(await privateDirectory.exists(), false);
       assert.throws(() => access.set({ agent: 'codex', enabled: true }), /Explicit consent/);
@@ -302,11 +309,12 @@ test(
           false,
         );
         assert.equal(await privateDirectory.exists(), false);
+        assert.deepEqual(keysOf('tools/list'), [ownerless]);
       } finally {
         await client.close();
       }
 
-      networkKey = await files.provisionAccessKey();
+      const owner = `Bearer ${await files.provisionAccessKey()}`;
       assert.deepEqual(await access.set({ agent: 'codex', enabled: true, consent: true }), {
         version: 1,
         agents: ['codex'],
@@ -314,19 +322,20 @@ test(
       assert.equal(await new NetworkMcpAccess(privateDirectory).grants('claude'), false);
       client = await connect();
       try {
+        const listed = (await client.listTools()).tools.map(({ name }) => name);
+        assert.deepEqual(listed.filter((name) => networkTools.includes(name)).sort(), networkTools);
         const query = { name: 'wid_network_summary', arguments: {} };
         assert.equal((await client.callTool(query)).isError, undefined);
-        await client.callTool({ name: 'wid_list_contexts', arguments: {} });
+        const contexts = await client.callTool({ name: 'wid_list_contexts', arguments: {} });
+        assert.equal(contexts.isError, undefined);
         enabled = false;
         assert.equal((await client.callTool(query)).isError, true);
         enabled = true;
         await access.set({ agent: 'codex', enabled: false });
         assert.equal((await client.callTool(query)).isError, true);
-        assert.equal(reportCalls, 1);
-        assert.equal(unauthenticatedRequests, 0);
+        assert.deepEqual(keysOf('wid_network_summary'), [owner, owner, owner]);
         // Journal requests carry only the journal key, never the network owner key.
-        assert.deepEqual(workAuthorizations, [`Bearer ${await journalKey.provision()}`]);
-        assert.notEqual(workAuthorizations[0], `Bearer ${networkKey}`);
+        assert.deepEqual(keysOf('wid_list_contexts'), [ownerless]);
       } finally {
         await client.close();
       }

@@ -38,6 +38,9 @@ $finalize = Read-ExecuteSequence 'InstallFinalize'
 if ($removePrevious -le $initialize -or $removePrevious -ge $finalize) {
     throw 'The previous WID version must be removed inside the installation transaction.'
 }
+if ($removePrevious -le (Read-ExecuteSequence 'StartServices')) {
+    throw 'WID must run again before the previous version is removed.'
+}
 # The files of WID must still be there when the agents are turned off, and the service must not.
 $disconnect = Read-ExecuteSequence 'DisconnectAgents'
 if ($disconnect -le (Read-ExecuteSequence 'StopServices') -or $disconnect -ge (Read-ExecuteSequence 'RemoveFiles')) {
@@ -63,5 +66,10 @@ $service = @(Get-ChildItem -LiteralPath $extraction -Recurse -Filter 'Wid.Servic
 if ($service.Count -ne 1) { throw 'The service executable was not packaged exactly once.' }
 $runtime = Join-Path $service[0].DirectoryName 'runtime\Wid.WindowsRuntime.exe'
 if (!(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'The native Windows runtime is missing.' }
+foreach ($program in @($service[0].FullName, $runtime)) {
+    if ((Get-Item -LiteralPath $program).VersionInfo.FileVersion -notlike "$version.*") {
+        throw "$program needs the version of WID, or an update would keep the earlier one."
+    }
+}
 & (Join-Path $PSScriptRoot 'Test-PackagedServer.ps1') -InstallationDirectory $service[0].DirectoryName -Version $version
 Write-Output "Verified WID MSI $version, service registration, transactional upgrade, and extracted server."

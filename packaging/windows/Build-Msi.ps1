@@ -12,6 +12,14 @@ if ($version -notmatch '^\d{1,3}\.\d{1,3}\.\d{1,5}$') {
     throw 'Windows packages require a three-part release version.'
 }
 $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$nodeVersion = & $node --version
+if ($nodeVersion -notmatch '^v\d+\.\d+\.\d+$') { throw 'Only official Node.js release versions can be packaged.' }
+# Windows Installer never puts an older program in the place of a newer one, and then it would
+# remove the newer one together with the earlier version of WID.
+$installedNode = Join-Path $env:ProgramFiles 'WID\runtime\node.exe'
+if ((Test-Path -LiteralPath $installedNode) -and [version](& $installedNode --version).Substring(1) -gt [version]$nodeVersion.Substring(1)) {
+    throw "This computer has WID with a newer Node.js. Build with that version or a later one."
+}
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $wix = (Get-Command wix.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -35,16 +43,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The production npm dependencies could not be installed.' }
     $nativePath = Join-Path $repository 'native\windows-service'
     $nativeSources = @(Get-ChildItem -LiteralPath $nativePath -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+    # Windows Installer replaces a program only by one with a higher file version. The hours let a
+    # later build of the same version do it.
+    $fileVersion = "$version.$([int][Math]::Floor(([DateTime]::UtcNow - [DateTime]'2026-01-01').TotalHours))"
+    $versionSource = Join-Path $output 'FileVersion.cs'
+    Set-Content -LiteralPath $versionSource -Value "[assembly: System.Reflection.AssemblyVersion(`"$fileVersion`")]" -Encoding ascii
     $service = Join-Path $payload 'Wid.Service.exe'
-    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "/out:$service" $nativeSources
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "/out:$service" $versionSource $nativeSources
     if ($LASTEXITCODE -ne 0) { throw 'Windows service compilation failed.' }
     $runtimeSources = @(Get-ChildItem -LiteralPath (Join-Path $repository 'native\windows-runtime') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
     $runtimeExecutable = Join-Path $runtime.FullName 'Wid.WindowsRuntime.exe'
-    & $compiler /nologo /target:exe /platform:x64 /optimize+ /r:System.Management.dll /r:System.Web.Extensions.dll "/out:$runtimeExecutable" $runtimeSources (Join-Path $nativePath 'WindowsPackageVerification.cs')
+    & $compiler /nologo /target:exe /platform:x64 /optimize+ /r:System.Management.dll /r:System.Web.Extensions.dll "/out:$runtimeExecutable" $versionSource $runtimeSources (Join-Path $nativePath 'WindowsPackageVerification.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Windows runtime compilation failed.' }
     Copy-Item -LiteralPath $node -Destination (Join-Path $runtime.FullName 'node.exe')
-    $nodeVersion = & $node --version
-    if ($nodeVersion -notmatch '^v\d+\.\d+\.\d+$') { throw 'Only official Node.js release versions can be packaged.' }
     $nodeLicense = Join-Path (Split-Path -Parent $node) 'LICENSE'
     if (Test-Path -LiteralPath $nodeLicense -PathType Leaf) {
         Copy-Item -LiteralPath $nodeLicense -Destination $runtime.FullName

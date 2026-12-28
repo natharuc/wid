@@ -6,8 +6,13 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 const onWindows = process.platform === 'win32';
 const packagedRuntime = join(dirname(process.execPath), 'Wid.WindowsRuntime.exe');
-// An open conversation keeps its process while an update replaces this file, so WID looks once.
-const installedRuntime = onWindows && existsSync(packagedRuntime) ? packagedRuntime : undefined;
+const packagedService = join(dirname(process.execPath), '..', 'Wid.Service.exe');
+// An open conversation keeps its process while an update replaces these files, so WID looks once.
+// The update replaces one after the other, so a conversation that starts meanwhile finds one.
+const installedRuntime =
+  onWindows && [packagedRuntime, packagedService].some((file) => existsSync(file))
+    ? packagedRuntime
+    : undefined;
 
 export const windowsRuntimeExecutable = () =>
   onWindows ? (installedRuntime ?? process.env.WID_WINDOWS_RUNTIME_EXE) : undefined;

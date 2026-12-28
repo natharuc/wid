@@ -188,6 +188,8 @@ export function createApp(options: {
       void server.close();
     });
     await server.connect(transport);
+    // An open conversation learns from this that WID was updated.
+    res.setHeader('X-WID-Version', VERSION);
     await transport.handleRequest(req, res, req.body);
   });
   const queryContext = (req: express.Request) => contextSchema.optional().parse(req.query.context);
@@ -403,7 +405,8 @@ export function createApp(options: {
       message: 'Open a new agent session to load the configuration.',
     });
   });
-  // The stdio adapter uses the same application service and keeps a single database owner.
+  // Conversations that were opened with 0.14.0 use these addresses until they are closed. The later
+  // ones use /mcp.
   app.use('/api/agent/:agent', async (req, _res, next) => {
     await enabled(String(req.params.agent));
     next();
