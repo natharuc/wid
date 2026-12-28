@@ -1,6 +1,6 @@
 // Uses WID for Test-ServiceInstall.ps1 like a person with several agents: one conversation records
 // without a pause, and another one opens every second. A line on the standard input ends it. Then
-// it prints what failed and how long WID made the agents wait.
+// it prints what failed, how long WID made the agents wait, and how often node.exe was busy.
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -25,7 +25,7 @@ async function open() {
   transport.stderr.on('data', (chunk) => (errors += chunk));
   await client.connect(transport, { timeout: startLimitMs }).catch(async (error) => {
     await client.close();
-    throw new Error(`${error.message} ${errors.trim()}`);
+    throw new Error(`${error.message} ${errors.trim()}`, { cause: error });
   });
   const call = async (name, input = {}) => {
     const result = await client.callTool({ name, arguments: input });
@@ -68,6 +68,7 @@ const { task } = await call('wid_create_task', {
 });
 let records = 1;
 let conversations = 0;
+let busy = 0;
 let updating = true;
 console.log(JSON.stringify({ processId }));
 void once(process.stdin, 'data').then(() => (updating = false));
@@ -89,10 +90,24 @@ async function record() {
   }
 }
 
+// Windows cannot start node.exe in the moment in which an update writes it. Only a package with
+// another version of it does that.
+async function openWhenWritten(started) {
+  for (;;) {
+    try {
+      return await open();
+    } catch (error) {
+      if (error.cause.code !== 'EBUSY' || performance.now() - started > startLimitMs) throw error;
+      busy++;
+      await delay(100);
+    }
+  }
+}
+
 async function converse() {
   const started = performance.now();
   try {
-    const conversation = await open();
+    const conversation = await openWhenWritten(started);
     measure('start', started);
     await conversation.client.listTools();
     await conversation.call('wid_list_contexts');
@@ -135,5 +150,5 @@ const later = await open();
 const after = await inputs(later.client);
 for (const [name, input] of before) failures.push(...refused(input, after.get(name), name));
 await later.client.close();
-console.log(JSON.stringify({ processId, records, conversations, longestMs, failures }));
+console.log(JSON.stringify({ processId, records, conversations, busy, longestMs, failures }));
 process.exit();
