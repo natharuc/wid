@@ -464,3 +464,68 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('a conversation that was opened with 0.14.0 goes on recording', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-http-earlier-'));
+  const store = new SqliteWorkStore(join(directory, 'journal.sqlite'));
+  const settings = new SettingsStore(directory);
+  await settings.update((current) => ({ ...current, agents: { ...current.agents, codex: true } }));
+  const server = createApp({
+    work: new WorkService(store),
+    messages: new TaskMessages(store),
+    settings,
+    agents: new AgentManager(settings, '/wid/cli.js', directory),
+    webPath: directory,
+  }).listen(0, '127.0.0.1');
+  await new Promise<void>((done) => server.once('listening', done));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/agent/codex`;
+  // The requests of that version: a body with the input and the source, or only an address.
+  const ask = async (path: string, input?: Record<string, unknown>) => {
+    const source = { agent: 'codex', sessionId: 'earlier' };
+    const response = await fetch(url + path, {
+      method: input ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', 'X-WID-Client': 'wid' },
+      body: input && JSON.stringify({ input, source }),
+    });
+    const answer = await response.json();
+    assert.ok(response.ok, JSON.stringify(answer));
+    return answer;
+  };
+  const { task } = await ask('/tasks', {
+    title: 'Earlier',
+    context: 'QA',
+    idempotencyKey: 'create',
+  });
+  const { event } = await ask('/events', {
+    taskId: task.id,
+    kind: 'progressed',
+    note: 'Recorded by an earlier program.',
+    idempotencyKey: 'record',
+  });
+  assert.deepEqual([event.kind, event.source.sessionId], ['progressed', 'earlier']);
+  const message = {
+    taskId: task.id,
+    text: 'Hello',
+    limit: 20,
+    waitSeconds: 0,
+    idempotencyKey: 'm',
+  };
+  assert.equal((await ask('/messages', message)).sent, 1);
+  assert.equal((await ask(`/tasks/${task.id}/messages?waitSeconds=0&limit=20`)).messages.length, 1);
+  assert.equal((await ask(`/tasks/${task.id}?events=20`)).records, 2);
+  assert.equal((await ask('/tasks?query=earlier&limit=20')).tasks[0].id, task.id);
+  assert.equal((await ask('/search?query=recorded&limit=20')).matches.length, 1);
+  assert.deepEqual(await ask('/contexts'), [{ name: 'QA', taskCount: 1 }]);
+  assert.equal((await ask(`/day/${event.recordedAt.slice(0, 10)}?context=QA`)).context, 'QA');
+  assert.equal(
+    (await ask(`/month/${event.recordedAt.slice(0, 7)}`)).month,
+    event.recordedAt.slice(0, 7),
+  );
+  assert.ok(await ask('/usage?days=7'));
+});
