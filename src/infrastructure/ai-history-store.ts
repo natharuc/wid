@@ -7,7 +7,7 @@ import {
   type UsageAmounts,
   type UsageRow,
 } from '../domain/ai-history.js';
-import type { ReaderState, ResponseTokens } from './ai-history-formats.js';
+import type { ReaderState, ResponseTokens } from './ai-history-record.js';
 
 export interface StoredFile {
   id: number;
@@ -20,6 +20,8 @@ export interface StoredFile {
   state: ReaderState;
   problem: string | null;
 }
+type FileName = Pick<StoredFile, 'agent' | 'name'>;
+export type ReadableFile = Pick<StoredFile, 'agent' | 'name' | 'packed' | 'size' | 'modified'>;
 
 export type UsageTotals = Map<
   string,
@@ -33,7 +35,18 @@ export type ExposureTotals = Map<
   >
 >;
 
-const version = 2;
+// What one pass read from a file. A link is a WID task and the last time the file recorded on it.
+export interface FileTotals {
+  usage: UsageTotals;
+  exposures: ExposureTotals;
+  links: Map<string, number>;
+}
+
+// Files of these agents share responses, so removing the numbers of one would change those of
+// another. They stay, because reading a known response, tool call or prompt again adds nothing.
+const sharingAgents = new Set<HistoryAgent>(['claude', 'vscode']);
+
+const version = 3;
 const amounts = amountNames.join(', ');
 // 52 bits keep the number exact in JavaScript and collisions out of reach for one person.
 const hashOf = (id: string) =>
@@ -46,17 +59,29 @@ export class AiHistoryStore {
 
   constructor(path: string, { readOnly = false } = {}) {
     this.database = new DatabaseSync(path, { readOnly });
-    this.database.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-    if (readOnly) return;
-    this.database.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
-    const current = this.one<{ user_version: number }>('PRAGMA user_version')!.user_version;
-    if (current === version) return;
+    try {
+      this.setUp(readOnly);
+    } catch (error) {
+      // On Windows, a file that is still open cannot be deleted.
+      this.database.close();
+      throw error;
+    }
+  }
+
+  private setUp(readOnly: boolean) {
+    // A request opens the store to read only, and the whole service waits with it.
+    this.database.exec(`PRAGMA busy_timeout = ${readOnly ? 500 : 5000}; PRAGMA foreign_keys = ON;`);
+    if (!readOnly) this.database.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    // Asking for the version also shows that a file is not a database.
+    if (this.current || readOnly) return;
     // Everything here can be read again from the agents' own files.
     this.database.exec(`
       BEGIN IMMEDIATE;
       DROP TABLE IF EXISTS usage;
       DROP TABLE IF EXISTS exposures;
       DROP TABLE IF EXISTS responses;
+      DROP TABLE IF EXISTS links;
+      DROP TABLE IF EXISTS reading;
       DROP TABLE IF EXISTS files;
       CREATE TABLE files (
         id INTEGER PRIMARY KEY,
@@ -101,9 +126,29 @@ export class AiHistoryStore {
         last_at INTEGER NOT NULL,
         PRIMARY KEY (file, rule, origin, fingerprint, project)
       ) WITHOUT ROWID;
+      CREATE TABLE links (
+        file INTEGER NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        task TEXT NOT NULL,
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (file, task)
+      ) WITHOUT ROWID;
+      CREATE INDEX links_task ON links (task);
+      CREATE TABLE reading (
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        times INTEGER NOT NULL,
+        last_at INTEGER NOT NULL,
+        active INTEGER NOT NULL,
+        PRIMARY KEY (agent, name)
+      ) WITHOUT ROWID;
       PRAGMA user_version = ${version};
       COMMIT;
     `);
+  }
+
+  // False for a file of another version, which only a pass may start again.
+  get current() {
+    return this.one<{ user_version: number }>('PRAGMA user_version')!.user_version === version;
   }
 
   private prepared(sql: string) {
@@ -149,15 +194,14 @@ export class AiHistoryStore {
   }
 
   // Returns the row for a file, emptied when its content must be read again from the start.
-  open(file: Pick<StoredFile, 'agent' | 'name'>, restart: boolean) {
-    // Files of Claude share responses, so removing the numbers of one would change those of another.
-    // They can stay, because reading a known response, tool call or prompt again adds nothing.
-    if (restart)
-      this.prepared(
-        file.agent === 'claude'
-          ? 'DELETE FROM exposures WHERE file = (SELECT id FROM files WHERE agent = ? AND name = ?)'
-          : 'DELETE FROM files WHERE agent = ? AND name = ?',
-      ).run(file.agent, file.name);
+  open(file: FileName, restart: boolean) {
+    if (restart && sharingAgents.has(file.agent))
+      for (const table of ['exposures', 'links'])
+        this.prepared(
+          `DELETE FROM ${table} WHERE file = (SELECT id FROM files WHERE agent = ? AND name = ?)`,
+        ).run(file.agent, file.name);
+    else if (restart)
+      this.prepared('DELETE FROM files WHERE agent = ? AND name = ?').run(file.agent, file.name);
     this.prepared(
       `INSERT INTO files (agent, name, packed, size, modified, position, delegated, state)
        VALUES (?, ?, 0, 0, 0, 0, 0, '{}') ON CONFLICT (agent, name) DO NOTHING`,
@@ -169,11 +213,34 @@ export class AiHistoryStore {
     )!.id;
   }
 
+  // One record can need more memory than there is, which ends the whole process. A read is noted
+  // until it ends, so a later pass knows which files stopped an earlier one.
+  startReading({ agent, name }: FileName, now: number) {
+    this.prepared(
+      `INSERT INTO reading (agent, name, times, last_at, active) VALUES (?, ?, 1, ?, 1)
+       ON CONFLICT DO UPDATE SET times = times + 1, last_at = excluded.last_at, active = 1`,
+    ).run(agent, name, now);
+  }
+
+  endReading({ agent, name }: FileName) {
+    this.prepared('DELETE FROM reading WHERE agent = ? AND name = ?').run(agent, name);
+  }
+
+  // The current read was stopped on purpose, so it says nothing about its file.
+  forgetReading() {
+    this.prepared('DELETE FROM reading WHERE active = 1').run();
+  }
+
+  // The files whose last reads never ended, and how many in a row. Asked before the first read.
+  unfinishedReads() {
+    this.prepared('UPDATE reading SET active = 0').run();
+    return this.all<FileName & { times: number; lastAt: number }>(
+      'SELECT agent, name, times, last_at AS lastAt FROM reading',
+    );
+  }
+
   // Keeps what was already counted for a file that cannot be read now. The next pass tries again.
-  fail(
-    file: Pick<StoredFile, 'agent' | 'name' | 'packed' | 'size' | 'modified'>,
-    problem: 'compressed' | 'unreadable',
-  ) {
+  fail(file: ReadableFile, problem: 'compressed' | 'unreadable' | 'unfinished') {
     this.prepared(
       `INSERT INTO files (agent, name, packed, size, modified, position, delegated, state, problem)
        VALUES (?, ?, ?, ?, ?, 0, 0, '{}', ?)
@@ -187,6 +254,13 @@ export class AiHistoryStore {
         hashOf(id),
         file,
       ).changes === 1
+    );
+  }
+
+  owns(file: number, id: string) {
+    return (
+      this.one<{ file: number }>('SELECT file FROM responses WHERE hash = ?', hashOf(id))?.file ===
+      file
     );
   }
 
@@ -218,8 +292,7 @@ export class AiHistoryStore {
   save(
     id: number,
     file: Pick<StoredFile, 'packed' | 'size' | 'modified' | 'position' | 'state'>,
-    usage: UsageTotals,
-    exposures: ExposureTotals,
+    { usage, exposures, links }: FileTotals,
   ) {
     for (const row of usage.values())
       this.prepared(
@@ -247,6 +320,11 @@ export class AiHistoryStore {
         row.firstAt,
         row.lastAt,
       );
+    for (const [task, lastAt] of links)
+      this.prepared(
+        `INSERT INTO links (file, task, last_at) VALUES (?, ?, ?)
+         ON CONFLICT DO UPDATE SET last_at = max(last_at, excluded.last_at)`,
+      ).run(id, task, lastAt);
     this.prepared(
       `UPDATE files SET packed = ?, size = ?, modified = ?, position = ?, session = ?,
          delegated = ?, state = ?, problem = NULL WHERE id = ?`,
@@ -267,6 +345,8 @@ export class AiHistoryStore {
     this.transaction(() => {
       this.prepared('DELETE FROM usage WHERE slot < ?').run(oldestSlot);
       this.prepared('DELETE FROM exposures WHERE last_at < ?').run(oldestInstant);
+      this.prepared('DELETE FROM links WHERE last_at < ?').run(oldestInstant);
+      this.prepared('DELETE FROM reading WHERE last_at < ?').run(oldestInstant);
       const unused = this.all<{ id: number; agent: string; name: string }>(
         `SELECT id, agent, name FROM files
          WHERE NOT EXISTS (SELECT 1 FROM usage WHERE file = files.id)
@@ -296,6 +376,12 @@ export class AiHistoryStore {
     );
   }
 
+  sessions() {
+    return this.all<{ session: string }>(
+      'SELECT DISTINCT session FROM files WHERE session IS NOT NULL',
+    ).map(({ session }) => session);
+  }
+
   sessionUsage(sessions: readonly string[]): UsageRow[] {
     return this.all<UsageRow>(
       `SELECT slot, agent, session, delegated, model, project, ${amounts}
@@ -303,6 +389,23 @@ export class AiHistoryStore {
        WHERE session IN (SELECT value FROM json_each(?))`,
       JSON.stringify(sessions),
     );
+  }
+
+  links(sessions: readonly string[]) {
+    return this.all<{ session: string; task: string }>(
+      `SELECT session, task FROM files JOIN links ON links.file = files.id
+       WHERE session IN (SELECT value FROM json_each(?))
+       GROUP BY session, task ORDER BY max(last_at) DESC`,
+      JSON.stringify(sessions),
+    );
+  }
+
+  taskSessions(task: string) {
+    return this.all<{ session: string }>(
+      `SELECT DISTINCT session FROM links JOIN files ON files.id = links.file
+       WHERE task = ? AND session IS NOT NULL`,
+      task.toLowerCase(),
+    ).map(({ session }) => session);
   }
 
   exposures(): ExposureRow[] {

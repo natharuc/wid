@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -15,6 +15,21 @@ export function windowsRuntimeExecutable() {
 export function usesWindowsService() {
   return process.platform === 'win32' && existsSync(installedRuntime);
 }
+
+// Node.js gives the program without links, so the folder of the runtime needs the same form.
+const windowsPackage = resolve(
+  dirname(realpathSync(process.execPath)),
+  join('..', 'app', 'dist', 'server', 'cli.js'),
+);
+const npmPackage =
+  /[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+[\\/]dist[\\/]server[\\/]cli\.js$/;
+const temporaryPackage = /[\\/](?:_npx|dlx|bunx)\b/;
+
+// Agents start this program later. The sources are not an installation, and npx deletes its copy.
+export const isInstalledProgram = (cliPath: string) =>
+  usesWindowsService()
+    ? resolve(cliPath).toLowerCase() === windowsPackage.toLowerCase()
+    : npmPackage.test(cliPath) && !temporaryPackage.test(cliPath);
 
 // The installer adds no command to PATH, so its terminal commands need the full paths.
 export const terminalCommand = (cliPath: string) =>

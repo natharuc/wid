@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CalendarX2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { isCalendarDay, shiftDay } from '../src/domain/time';
 import { withQuery, type DayReport, type MonthReport } from './api';
+import { ConversationsWithoutRecord, UnfinishedReading } from './ConversationsWithoutRecord';
 import { CopySummary } from './CopySummary';
 import { DayRecords } from './DayRecords';
 import { formatDay, hours, humanTime, monthName, plural, relativeDay } from './format';
@@ -9,7 +10,7 @@ import { useService } from './live';
 import { dayPath } from './navigation';
 import { Empty, Loading, PageHeader, Panel, Problem, StepLink } from './parts';
 import { Link, useNavigate, usePlace } from './router';
-import { useResource } from './useResource';
+import { usePolling, useResource } from './useResource';
 import { useWorkContext } from './WorkContext';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -30,6 +31,8 @@ export function JournalPage() {
     keep: true,
   });
   const daily = report.data;
+  // Conversations change without a new record in the journal.
+  usePolling(report.reload, daily?.withoutRecord?.state === 'reading' ? 5_000 : undefined);
 
   useEffect(() => {
     const move = (event: KeyboardEvent) => {
@@ -73,6 +76,16 @@ export function JournalPage() {
           {report.error && <Problem message={report.error} retry={report.reload} />}
           {report.loading && <Loading label="Loading the day…" />}
           {daily && <Day report={daily} timezone={timezone} />}
+          {daily?.withoutRecord && (
+            <>
+              <ConversationsWithoutRecord
+                day={daily.digest.day}
+                timezone={timezone}
+                conversations={daily.withoutRecord.conversations}
+              />
+              <UnfinishedReading state={daily.withoutRecord.state} />
+            </>
+          )}
         </div>
         <div className="lg:sticky lg:top-20">
           <Calendar month={month} day={day} setMonth={setMonth} />

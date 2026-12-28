@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { ChartColumn, Clock, Download, Info, SunMoon } from 'lucide-react';
 import { api, downloadExport, type Usage } from './api';
 import { count, formatInstant, timeAgo } from './format';
-import { agentName, alertTone } from './labels';
+import { alertTone, sourceName } from './labels';
 import { useLive, useService } from './live';
 import { pagePaths } from './navigation';
 import { AgentIcon, Choices, PageHeader, Panel, Problem } from './parts';
@@ -133,7 +133,7 @@ function ConversationFiles() {
             {status.sources.map((source) => (
               <li key={source.agent} className="flex items-center gap-2">
                 <AgentIcon agent={source.agent} />
-                <span className="flex-1">{agentName(source.agent)}</span>
+                <span className="flex-1">{sourceName(source.agent)}</span>
                 <span
                   className="text-base-content/70"
                   title={formatInstant(source.newestAt, timezone)}
@@ -145,6 +145,10 @@ function ConversationFiles() {
               </li>
             ))}
           </ul>
+          <p className="text-sm text-base-content/80">
+            Your agents can read the counts, the model and project names, and the conversations
+            without a record. They cannot read the exposed credentials.
+          </p>
           {confirming ? (
             <div role="alert" className={`alert ${alertTone.warning}`}>
               <span className="text-sm">

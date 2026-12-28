@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Bot } from 'lucide-react';
-import { alertTone } from './labels';
+import { Bot, TriangleAlert } from 'lucide-react';
+import { alertTone, textTone } from './labels';
 import { api, type Agent } from './api';
 import { formatInstant, timeAgo } from './format';
 import { useService } from './live';
@@ -67,8 +67,9 @@ export function AgentsPage() {
             </Empty>
           )}
           <p className="text-xs text-base-content/70">
-            Turning on an agent adds WID to its MCP configuration and, for Codex and Claude Code, a
-            marked block to its global instructions. Turning it off removes only that.
+            WID turns on each agent that it finds, once. An agent that you turn off stays off.
+            Turning one on adds WID to its MCP configuration and to its global instructions, if it
+            has them. Turning it off removes only that.
           </p>
           {others.length > 0 && (
             <details>
@@ -107,9 +108,15 @@ function AgentRow({
           {agent.lastRecordAt
             ? `Last record ${timeAgo(agent.lastRecordAt)}`
             : agent.enabled
-              ? 'No records yet'
+              ? 'No records yet. Open a new session to connect it.'
               : agent.description}
         </p>
+        {agent.problem && (
+          <p className="flex items-start gap-1.5 text-sm">
+            <TriangleAlert aria-hidden className={`mt-0.5 size-4 shrink-0 ${textTone.warning}`} />
+            {agent.enabled ? 'Not up to date' : 'Not turned on'}: {agent.problem}
+          </p>
+        )}
         <p className="text-xs break-all text-base-content/70">{agent.configPath}</p>
       </div>
       <input

@@ -1,3 +1,4 @@
+import type { ConversationUsage, UsageReport } from '../domain/ai-history-report.js';
 import type { CommandResult, Source, Status, Task, WorkEvent } from '../domain/work.js';
 export interface WorkUnit {
   task(id: string): Promise<Task | undefined>;
@@ -58,4 +59,18 @@ export interface WorkStore {
   // Grows with every recorded event, so an unchanged value means unchanged data.
   revision(): Promise<number>;
   close(): Promise<void>;
+}
+
+// The conversations that agents keep on this computer. All of it is empty while reading is off or
+// they cannot be read, and none of it fails. Ask for the status last, to know which one it was.
+export interface ConversationHistory {
+  status(): Promise<{ enabled: boolean; lastReadAt: string | null; failed: boolean }>;
+  // Starts another reading when the last one is old, and does not wait for it.
+  refresh(): void;
+  // The local days that end with the day of `now`, which is today when it is left out.
+  usage(days: number, timezone: string, now?: number): Promise<UsageReport>;
+  // The tasks on which each conversation recorded something, as its own file shows it.
+  linkedTasks(sessions: readonly string[]): Promise<Map<string, string[]>>;
+  // The conversations in which a person wrote on a local day, with the amounts of that day.
+  dayConversations(day: string, timezone: string): Promise<ConversationUsage[]>;
 }

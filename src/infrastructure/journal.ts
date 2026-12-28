@@ -6,6 +6,7 @@ import type { WorkStore } from '../application/ports.js';
 import { migrate, openDatabase } from './database.js';
 import { diagnosticError, type RuntimeLog } from './runtime-log.js';
 import { atomicWrite, readOptional } from './settings.js';
+import { isSqliteDamage } from './sqlite-damage.js';
 import { JournalDamageError, SqliteWorkStore } from './sqlite-work-store.js';
 import { workerFile } from './worker-file.js';
 import { SqlWorkStore } from './work-store.js';
@@ -113,11 +114,8 @@ async function removeUnfinished(directory: string) {
       await rm(join(directory, name), { recursive: true, force: true, maxRetries: 5 });
 }
 
-// Only damage justifies an older copy. A disk or lock error can pass, so the next start tries again.
-const sqliteDamage = [11, 26]; // SQLITE_CORRUPT and SQLITE_NOTADB
-const isDamage = (error: unknown) =>
-  error instanceof JournalDamageError ||
-  sqliteDamage.includes(((error as { errcode?: number }).errcode ?? 0) & 255);
+// Only damage justifies an older copy. After any other error the next start tries again.
+const isDamage = (error: unknown) => error instanceof JournalDamageError || isSqliteDamage(error);
 
 export async function openJournal(
   directory: string,

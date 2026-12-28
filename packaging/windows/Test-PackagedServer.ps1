@@ -22,8 +22,10 @@ $temporary = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempP
 $server = $null
 $client = [Net.Http.HttpClient]::new()
 try {
-    $data = (New-Item -ItemType Directory -Path (Join-Path $temporary 'data')).FullName
+    # With the standard data folder, the server also turns on the agents of this made-up user.
     $userFolder = (New-Item -ItemType Directory -Path (Join-Path $temporary 'home')).FullName
+    $data = (New-Item -ItemType Directory -Path (Join-Path $userFolder 'wid')).FullName
+    [void](New-Item -ItemType Directory -Path (Join-Path $userFolder '.codex\sessions') -Force)
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $port = $listener.LocalEndpoint.Port
@@ -36,7 +38,7 @@ try {
     & $node --input-type=module -e $createJournal ([Uri](Join-Path $modules 'infrastructure\database.js')).AbsoluteUri (Join-Path $data 'postgres')
     if ($LASTEXITCODE -ne 0) { throw 'The packaged application could not create an earlier journal.' }
 
-    $start = [Diagnostics.ProcessStartInfo]::new($node, "`"$(Join-Path $modules 'cli.js')`" serve --data-dir `"$data`"")
+    $start = [Diagnostics.ProcessStartInfo]::new($node, "`"$(Join-Path $modules 'cli.js')`" serve")
     $start.UseShellExecute = $false
     # Without the user's own variables, the server cannot reach their journal or agent settings.
     $start.EnvironmentVariables.Clear()
@@ -76,7 +78,15 @@ try {
         foreach ($file in $files) { [void](Get-Route $file.Groups[1].Value) }
     }
     [void](Get-Route '/api/contexts' 401)
-    Write-Output "Verified the packaged WID server $Version with its pages, access check and journal migration."
+
+    $agentFile = Join-Path $userFolder '.codex\config.toml'
+    $entry = "command = $(ConvertTo-Json $node)"
+    $deadline = [DateTime]::UtcNow.AddMinutes(1)
+    while (!(Test-Path -LiteralPath $agentFile) -or !(Get-Content -LiteralPath $agentFile -Raw).Contains($entry)) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'The packaged server did not turn on the installed agent within one minute.' }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Output "Verified the packaged WID server $Version with its pages, access check, journal migration and agent connection."
 } finally {
     $client.Dispose()
     if ($server -and !$server.HasExited) {

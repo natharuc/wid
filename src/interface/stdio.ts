@@ -91,6 +91,7 @@ export async function runStdio(
       day: (day, context) => request(`${workPath}/day/${day}${query({ context })}`),
       month: (month, context) => request(`${workPath}/month/${month}${query({ context })}`),
       contexts: () => request(`${workPath}/contexts`),
+      usage: (input) => request(`${workPath}/usage${query(input)}`),
     },
     agent,
     await networkGateway(),

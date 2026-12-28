@@ -2,6 +2,7 @@ import express from 'express';
 import { resolve } from 'node:path';
 import { z, ZodError } from 'zod';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { ConversationReports } from '../application/conversation-reports.js';
 import type { WorkService } from '../application/work-service.js';
 import { contextSchema, daySchema, localDay, sourceSchema, WorkError } from '../domain/work.js';
 import {
@@ -31,12 +32,14 @@ import { telemetryPath } from '../infrastructure/ai-call-telemetry-access.js';
 import { authorizationOf, openBrowserSession, type LocalAccess } from './local-access.js';
 import {
   agentGateway,
+  countByDay,
   recentEvents,
   searchQuerySchema,
   statusesOf,
   summarizeDigest,
   taskEventsSchema,
   taskQuerySchema,
+  usageQuerySchema,
 } from './views.js';
 
 const securityHeaders = {
@@ -140,7 +143,12 @@ export function createApp(options: {
     });
   });
   const timezone = async () => (await settings.read()).timezone;
-  const gateway = agentGateway(work, timezone);
+  const history = options.aiHistory;
+  const conversations = history && new ConversationReports(work, history, timezone);
+  const gateway = agentGateway(work, timezone, conversations);
+  // A conversation without a record belongs to no context.
+  const unrecorded = async (days: readonly string[], context?: string) =>
+    context ? null : ((await conversations?.withoutRecord(days)) ?? { state: 'off' as const });
   const enabled = async (agent: string) => {
     if (!agentIds.includes(agent as AgentId) || !(await settings.read()).agents[agent as AgentId])
       throw new WorkError('Agent is disabled in WID.', 403);
@@ -180,7 +188,7 @@ export function createApp(options: {
   });
   const queryContext = (req: express.Request) => contextSchema.optional().parse(req.query.context);
   app.get('/api/status', async (_req, res) => {
-    const zone = await timezone();
+    const { timezone: zone, damagedFile } = await settings.read();
     res.json({
       version: VERSION,
       command: options.command ?? 'wid',
@@ -188,17 +196,31 @@ export function createApp(options: {
       timezone: zone,
       today: localDay(new Date().toISOString(), zone),
       recovery: (await options.journalRecovery?.read()) ?? null,
+      damagedSettings: damagedFile ?? null,
     });
   });
   app.delete('/api/recovery', async (_req, res) => {
     await options.journalRecovery?.dismiss();
+    await settings.update((current) => ({ ...current, damagedFile: undefined }));
     res.status(204).end();
   });
   app.get('/api/contexts', async (_req, res) => res.json(await work.contexts()));
   app.get('/api/overview', async (req, res) => {
     const days = z.coerce.number().int().min(1).max(31).default(14).parse(req.query.days);
-    const overview = await work.overview(days, queryContext(req));
-    res.json({ ...overview, digests: overview.digests.map(summarizeDigest) });
+    const context = queryContext(req);
+    const overview = await work.overview(days, context);
+    const found = await unrecorded(
+      overview.days.map(({ day }) => day),
+      context,
+    );
+    res.json({
+      ...overview,
+      digests: overview.digests.map(summarizeDigest),
+      withoutRecord: found && {
+        state: found.state,
+        days: found.days ? countByDay(found.days) : {},
+      },
+    });
   });
   app.get('/api/tasks', async (req, res) => {
     const { query, context, status, limit, offset } = taskQuerySchema.parse(req.query);
@@ -218,7 +240,7 @@ export function createApp(options: {
     const sessions = detail.events.flatMap(({ source }) => source.sessionId ?? []);
     res.json({
       ...detail,
-      conversations: (await options.aiHistory?.conversations(sessions)) ?? [],
+      conversations: (await history?.conversations(sessions, detail.task.id)) ?? [],
       digest: detail.digest.map(summarizeDigest),
       records: detail.events.length,
       ...recentEvents(detail.events, taskEventsSchema.parse(req.query)),
@@ -234,28 +256,34 @@ export function createApp(options: {
     );
   });
   app.get('/api/day/:day', async (req, res) => {
-    const report = await work.day(daySchema.parse(req.params.day), queryContext(req));
-    res.json({ ...report, digest: summarizeDigest(report.digest) });
+    const day = daySchema.parse(req.params.day);
+    const context = queryContext(req);
+    const [report, found] = await Promise.all([work.day(day, context), unrecorded([day], context)]);
+    res.json({
+      ...report,
+      digest: summarizeDigest(report.digest),
+      withoutRecord: found && {
+        state: found.state,
+        conversations: found.days?.get(day) ?? [],
+      },
+    });
   });
   app.get('/api/month/:month', async (req, res) => {
     const { tasks, ...report } = await work.month(req.params.month, queryContext(req));
     res.json({ ...report, tasks: tasks.length });
   });
-  if (options.aiHistory) {
-    const history = options.aiHistory;
+  if (history && conversations) {
     app.get('/api/usage', async (req, res) => {
       const days = z.coerce.number().int().min(1).max(366).default(14).parse(req.query.days);
       history.refresh();
-      const [status, report] = await Promise.all([
-        history.status(),
-        history.usage(days, await timezone()),
-      ]);
-      const conversations = report.conversations.slice(0, 25);
-      const tasks = await work.sessionTasks(conversations.map(({ session }) => session));
+      const report = await conversations.usage(days);
+      const recent = report.conversations.slice(0, 25);
+      const tasks = await conversations.tasks(recent.map(({ session }) => session));
       res.json({
-        status,
+        // Asked last, because only the questions above show that the store cannot be read.
+        status: await history.status(),
         ...report,
-        conversations: conversations.map((conversation) => ({
+        conversations: recent.map((conversation) => ({
           ...conversation,
           tasks: tasks.get(conversation.session) ?? [],
         })),
@@ -274,16 +302,17 @@ export function createApp(options: {
       await settings.update((current) => ({ ...current, aiHistory: change.enabled }));
       if (change.enabled) void history.read();
       else if (change.erase) await history.erase();
+      else await history.stop();
       res.json(await history.status());
     });
     app.get('/api/exposures', async (_req, res) => {
       history.refresh();
-      const [status, exposures] = await Promise.all([history.status(), history.exposures()]);
-      const tasks = await work.sessionTasks(
-        exposures.flatMap(({ conversations }) => conversations.map(({ session }) => session)),
+      const exposures = await history.exposures();
+      const tasks = await conversations.tasks(
+        exposures.flatMap((exposure) => exposure.conversations.map(({ session }) => session)),
       );
       res.json({
-        status,
+        status: await history.status(),
         exposures: exposures.map((exposure) => ({
           ...exposure,
           conversations: exposure.conversations.map((conversation) => ({
@@ -357,7 +386,6 @@ export function createApp(options: {
     const id = z.enum(agentIds).parse(req.params.agent);
     const input = z.object({ enabled: z.boolean() }).parse(req.body);
     await agents.setEnabled(id, input.enabled);
-    if (id === 'claude' && !input.enabled) await agents.installClaudeHook(false);
     res.json({
       agents: await agents.list(),
       message: 'Open a new agent session to load the configuration.',
@@ -383,6 +411,9 @@ export function createApp(options: {
   );
   app.get('/api/agent/:agent/month/:month', async (req, res) =>
     res.json(await gateway.month(req.params.month, queryContext(req))),
+  );
+  app.get('/api/agent/:agent/usage', async (req, res) =>
+    res.json(await gateway.usage(usageQuerySchema.parse(req.query))),
   );
   app.post('/api/agent/:agent/tasks', async (req, res) =>
     res.json(
@@ -446,12 +477,9 @@ export function createApp(options: {
         return res.status(error.status).json({ error: error.message });
       if (error instanceof SyntaxError) return res.status(400).json({ error: 'Invalid JSON.' });
       if ((error as { type?: unknown } | null)?.type === 'entity.too.large')
-        return res
-          .status(413)
-          .json({
-            error:
-              'This request is too large. Send less than 128 KB, for example a shorter summary.',
-          });
+        return res.status(413).json({
+          error: 'This request is too large. Send less than 128 KB, for example a shorter summary.',
+        });
       // Never expose SQL, connection strings, local configuration contents or submitted data.
       console.error('WID operation failed:', error instanceof Error ? error.name : 'UnknownError');
       res

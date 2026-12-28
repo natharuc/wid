@@ -21,7 +21,7 @@ const axisHeight = 24;
 const topSpace = 10;
 const gap = 2;
 const widestBar = 24;
-const tooltipWidth = 190;
+const tooltipWidth = 232;
 
 // Clean steps of 1, 2 or 5, and never a fraction of a task or a prompt.
 export function axisTicks(largest: number, wanted = 4) {
@@ -59,6 +59,7 @@ export function ColumnChart({
   format,
   formatTick = format,
   height = 200,
+  unit = 'Day',
 }: {
   label: string;
   columns: Column[];
@@ -66,6 +67,8 @@ export function ColumnChart({
   format: (value: number) => string;
   formatTick?: (value: number) => string;
   height?: number;
+  // What one column is, for the table.
+  unit?: string;
 }) {
   const [element, width] = useWidth();
   const [active, setActive] = useState<number>();
@@ -235,7 +238,7 @@ export function ColumnChart({
           <table className="table table-xs">
             <thead>
               <tr>
-                <th>Day</th>
+                <th>{unit}</th>
                 {shown.map(({ id, label: name }) => (
                   <th key={id} className="text-right">
                     {name}

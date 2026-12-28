@@ -77,9 +77,21 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
       req.end();
     });
     assert.equal(badHost, 403);
+    // The notice about replaced settings stays until the person has seen it.
+    const damagedSettings = async () =>
+      (await (await fetch(`${url}/api/status`)).json()).damagedSettings;
+    assert.equal(await damagedSettings(), null);
+    await settings.update((current) => ({ ...current, damagedFile: 'settings.json.damaged' }));
+    assert.equal(await damagedSettings(), 'settings.json.damaged');
+    const seen = await fetch(`${url}/api/recovery`, {
+      method: 'DELETE',
+      headers: { 'X-WID-Client': 'wid' },
+    });
+    assert.equal(seen.status, 204);
+    assert.equal(await damagedSettings(), null);
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp/codex`)));
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 9);
+    assert.equal(tools.tools.length, 10);
     const createTool = tools.tools.find((tool) => tool.name === 'wid_create_task')!;
     const contextInput = (
       createTool.inputSchema.properties as Record<string, { type?: string; enum?: unknown }>

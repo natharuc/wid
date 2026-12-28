@@ -21,7 +21,7 @@ import {
 import { api, withQuery, type TaskDetail, type WorkEvent } from './api';
 import { EvidenceContent, RecordIdentity } from './Evidence';
 import {
-  compact,
+  conversationAmounts,
   count,
   formatDay,
   formatInstant,
@@ -31,7 +31,7 @@ import {
   shortDay,
   timeAgo,
 } from './format';
-import { actorLabel, agentName, effortLabel, kindLabel, outcomeLabel } from './labels';
+import { actorLabel, effortLabel, kindLabel, outcomeLabel, sourceName } from './labels';
 import { useService } from './live';
 import { dayPath, pagePaths, taskPath } from './navigation';
 import { AgentIcon, Loading, OutcomeMark, Panel, Problem, StatusBadge } from './parts';
@@ -380,11 +380,8 @@ function Conversations({
           <li key={item.session} className="flex gap-3">
             <AgentIcon agent={item.agent} />
             <div className="min-w-0">
-              <p className="font-medium">{agentName(item.agent)}</p>
-              <p className="text-base-content/80">
-                {plural(item.prompts, 'prompt')}, {plural(item.responses, 'response')},{' '}
-                {compact(item.output)} tokens written
-              </p>
+              <p className="font-medium">{sourceName(item.agent)}</p>
+              <p className="text-base-content/80">{conversationAmounts(item)}</p>
               <p className="text-xs break-words text-base-content/70">
                 {[
                   item.models.join(', '),

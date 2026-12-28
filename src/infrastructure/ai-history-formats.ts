@@ -7,43 +7,21 @@ import {
   type UsageAmounts,
 } from '../domain/ai-history.js';
 import { mayContainSensitive } from '../domain/local-protection.js';
-
-// What a reader remembers from one record of a file to the next.
-export interface ReaderState extends ConversationState {
-  // The identifier of a Codex conversation, and whether its current turn belongs to another one.
-  thread?: string;
-  copied?: boolean;
-}
-export type ResponseTokens = Pick<UsageAmounts, 'input' | 'cached' | 'output'>;
-export interface ReaderSink extends HistorySink {
-  // What a response adds to what is already counted for it, if anything.
-  growth(id: string, tokens: ResponseTokens): Partial<UsageAmounts> | undefined;
-}
-
-// Agents change these files without notice. A record with another shape is skipped, never guessed.
-export type RecordReader = (line: Buffer, state: ReaderState, sink: ReaderSink) => void;
-
-type Fields = Record<string, unknown>;
-const fields = (value: unknown): Fields =>
-  value && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : {};
-const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
-// No response comes near this many tokens, and sums of smaller numbers stay exact.
-const maximumTokens = 1e9;
-const amount = (value: unknown, maximum = maximumTokens) =>
-  typeof value === 'number' && value > 0 && value <= maximum ? Math.round(value) : 0;
-const parse = (line: Buffer): Fields | undefined => {
-  try {
-    return fields(JSON.parse(line.toString('utf8')));
-  } catch {
-    return undefined;
-  }
-};
-const instant = (value: unknown) => {
-  const at = typeof value === 'number' ? value : Date.parse(String(value));
-  return Number.isFinite(at) ? at : undefined;
-};
-const modelName = (value: unknown) => text(value)?.slice(0, 80);
-const mayExpose = (line: Buffer) => mayContainSensitive(line.toString('latin1'));
+import { endCall, isAnswer, startCall, taskOf, writesToWid } from './ai-history-links.js';
+import {
+  amount,
+  fields,
+  instant,
+  items,
+  mayExpose,
+  modelName,
+  parse,
+  text,
+  type Fields,
+  type ReaderState,
+  type RecordReader,
+} from './ai-history-record.js';
+import { vsCodeReader } from './ai-history-vscode.js';
 
 const leadingType =
   /^\{(?:"\w+":(?:"[^"\\]*"|-?\d+(?:\.\d+)?|true|false|null),)*?"type":"([\w.-]+)"/;
@@ -72,6 +50,17 @@ function enterTurn(state: ReaderState, id: unknown) {
   if (turn) state.copied = turn < (state.thread ?? '');
 }
 
+// The task of a WID call that worked. Conversations of the older form keep a call as an event of its
+// own and not as an item.
+function codexTask({ item, invocation, result }: Fields) {
+  const { tool, arguments: input } = fields(item ?? invocation);
+  if (!writesToWid(tool)) return undefined;
+  const call = fields(item);
+  const answer = fields(item ? call.result : fields(result).Ok);
+  const worked = item ? call.status === 'completed' : answer.content && !answer.isError;
+  return worked ? taskOf(input, answer.content) : undefined;
+}
+
 const readCodex: RecordReader = (line, state, sink) => {
   const head = line.toString('latin1', 0, 600);
   const type = recordType(head);
@@ -79,6 +68,8 @@ const readCodex: RecordReader = (line, state, sink) => {
   const kind = /"payload":\{"type":"(\w+)"/.exec(head)?.[1] ?? '';
   const at = instant(/"timestamp":"([^"]+)"/.exec(head)?.[1]);
   const payload = () => fields(parse(line)?.payload);
+  const isItem = (name: string) =>
+    kind === 'item_completed' && head.includes(`"item":{"type":"${name}"`);
 
   if (type === 'session_meta') {
     // A conversation that continues another one repeats the header of its origin.
@@ -120,11 +111,13 @@ const readCodex: RecordReader = (line, state, sink) => {
     enterTurn(state, turn.turn_id);
     const { turn_trigger: trigger } = fields(turn.turn_attribution);
     state.automatic = automaticTurn.test(text(trigger) ?? '');
-  } else if (type === 'event_msg' && (kind === 'item_completed' || kind === 'user_message')) {
-    if (kind === 'item_completed') {
-      state.itemized = true;
-      if (!head.includes('"item":{"type":"UserMessage"')) return;
-    } else if (state.itemized) return;
+  } else if (type === 'event_msg' && (kind === 'mcp_tool_call_end' || isItem('McpToolCall'))) {
+    const task = !copied && line.includes('wid_') && codexTask(payload());
+    if (task) sink.link(at, task);
+  } else if (type === 'event_msg' && (kind === 'user_message' || isItem('UserMessage'))) {
+    // The older form also has items, but never one for a message.
+    if (kind === 'item_completed') state.itemized = true;
+    else if (state.itemized) return;
     // Only the message that opens an automatic turn is automatic. A person can add others.
     const { automatic } = state;
     state.automatic = false;
@@ -155,11 +148,12 @@ const readClaude: RecordReader = (line, state, sink) => {
   if (type && type !== 'user' && type !== 'assistant' && type !== 'attachment') return;
   const record = parse(line);
   const at = instant(record?.timestamp);
-  if (!record || at === undefined) return;
+  // A fork starts with copies of the records of its origin, which count in their own file.
+  if (!record || at === undefined || record.forkedFrom) return;
   state.session ??= text(record.sessionId) ?? null;
   if (record.cwd) state.project = projectName(record.cwd);
   const message = fields(record.message);
-  const parts = Array.isArray(message.content) ? message.content.map(fields) : [];
+  const parts = items(message.content);
 
   if (record.type === 'assistant') {
     const model = modelName(message.model);
@@ -180,6 +174,10 @@ const readClaude: RecordReader = (line, state, sink) => {
       (part) => part.type === 'tool_use' && sink.first(`tool:${String(part.id)}`),
     ).length;
     if (tools) sink.count(at, state, { tools });
+    // Some versions copy without that mark. A call that another file had first is such a copy.
+    for (const { type: kind, id, name, input } of parts)
+      if (kind === 'tool_use' && writesToWid(name) && sink.owns(`tool:${String(id)}`))
+        startCall(state, id, name, input);
     if (mayExpose(line))
       sink.inspect(
         'answer',
@@ -189,6 +187,8 @@ const readClaude: RecordReader = (line, state, sink) => {
       );
   } else if (record.type === 'user') {
     const results = parts.filter((part) => part.type === 'tool_result');
+    for (const { tool_use_id: id, is_error: failed, content } of results)
+      endCall(state, sink, at, { id, worked: !failed, output: content });
     const written =
       typeof message.content === 'string'
         ? message.content
@@ -245,8 +245,17 @@ const readCopilot: RecordReader = (line, state, sink) => {
     if (mayExpose(line)) sink.inspect('answer', at, state, data.content);
   } else if (type === 'tool.execution_start') {
     sink.count(at, state, { tools: 1 });
+    startCall(state, data.toolCallId, data.mcpToolName ?? data.toolName, data.arguments);
     if (mayExpose(line)) sink.inspect('answer', at, state, data.arguments);
-  } else if (mayExpose(line)) sink.inspect('context', at, state, fields(data.result).content);
+  } else {
+    const { content } = fields(data.result);
+    endCall(state, sink, at, {
+      id: data.toolCallId,
+      worked: data.success === true,
+      output: content,
+    });
+    if (mayExpose(line)) sink.inspect('context', at, state, content);
+  }
 };
 
 export interface StoredMessage {
@@ -286,14 +295,20 @@ export function readOpenCodeMessage(
       });
     if (part.type === 'text') inspect(assistant || state.delegated ? 'answer' : 'typed', part.text);
     else if (part.type === 'tool') {
+      // Until June 2026 a call that WID refused was also stored as completed.
+      const worked = tool.status === 'completed' && writesToWid(part.tool) && isAnswer(tool.output);
+      const task = worked && taskOf(tool.input, tool.output);
+      if (task) sink.link(at, task);
       inspect('answer', tool.input);
       inspect('context', tool.output);
     }
   }
 }
 
-export const recordReaders: Record<Exclude<HistoryAgent, 'opencode'>, RecordReader> = {
-  codex: readCodex,
-  claude: readClaude,
-  copilot: readCopilot,
+// A new reader for each file.
+export const recordReaders: Record<Exclude<HistoryAgent, 'opencode'>, () => RecordReader> = {
+  codex: () => readCodex,
+  claude: () => readClaude,
+  copilot: () => readCopilot,
+  vscode: vsCodeReader,
 };

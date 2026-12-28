@@ -1,46 +1,51 @@
 import { useState, type ComponentProps } from 'react';
 import { ChartColumn, FolderKanban, MessagesSquare, Cpu } from 'lucide-react';
 import type { NamedUsage } from '../src/domain/ai-history-report';
-import type { HistoryAgent, UsageAmounts } from '../src/domain/ai-history';
+import { anySaves, rankUsage, savesAmount } from '../src/domain/usage-measures';
 import { api, withQuery, type Usage } from './api';
 import { ColumnChart, type Series } from './ColumnChart';
-import { compact, count, formatInstant, longDay, plural, shortDay, timeAgo } from './format';
+import { compact, conversationAmounts, count, formatInstant, plural, timeAgo } from './format';
 import { useWorkContext } from './WorkContext';
-import { agentName } from './labels';
+import { sourceName } from './labels';
 import { taskPath } from './navigation';
 import { AgentIcon, Choices, Empty, Loading, PageHeader, Panel, Problem } from './parts';
 import { Link, useNavigate, usePlace } from './router';
+import { dayColumns, weekColumns, type Measure } from './usage-columns';
 import { usePolling, useResource } from './useResource';
 
-// Each agent keeps its color on every chart, whatever the period shows.
-const agentSeries: Series[] = [
-  {
-    id: 'codex',
-    label: 'Codex',
-    fill: 'fill-blue-600 dark:fill-blue-500',
-    swatch: 'bg-blue-600 dark:bg-blue-500',
-  },
-  { id: 'claude', label: 'Claude Code', fill: 'fill-orange-600', swatch: 'bg-orange-600' },
-  { id: 'copilot', label: 'GitHub Copilot', fill: 'fill-teal-600', swatch: 'bg-teal-600' },
-  { id: 'opencode', label: 'OpenCode', fill: 'fill-amber-600', swatch: 'bg-amber-600' },
-];
-const periods = [7, 14, 30, 90] as const;
-type Measure = 'output' | 'prompts' | 'responses' | 'tools';
-const measures: { value: Measure; label: string; note: string }[] = [
+// Each agent keeps its color on every chart, whatever the period shows. Any two of them can stand
+// next to each other, so the colors were checked as pairs on both themes.
+const agentSeries: Series[] = (
+  [
+    ['codex', 'fill-blue-600 dark:fill-blue-500', 'bg-blue-600 dark:bg-blue-500'],
+    ['claude', 'fill-orange-600', 'bg-orange-600'],
+    ['copilot', 'fill-teal-600', 'bg-teal-600'],
+    ['vscode', 'fill-fuchsia-700', 'bg-fuchsia-700'],
+    ['opencode', 'fill-pink-500', 'bg-pink-500'],
+  ] as const
+).map(([id, fill, swatch]) => ({ id, label: sourceName(id), fill, swatch }));
+const periods = [7, 14, 30, 90, 365] as const;
+const periodText = (days: number) => (days === 365 ? '12 months' : `${days} days`);
+const measures: readonly { value: Measure; label: string; note: string }[] = [
   { value: 'output', label: 'Tokens written', note: 'Tokens that the models wrote.' },
   { value: 'prompts', label: 'Prompts', note: 'Messages that a person wrote.' },
   { value: 'responses', label: 'Responses', note: 'Answers of the models, including each step.' },
   { value: 'tools', label: 'Tool calls', note: 'Commands, edits and searches of the agents.' },
 ];
+const measureOf = (wanted: Measure) => measures.find(({ value }) => value === wanted)!;
+const tokensSaved = ({ agents }: Usage) =>
+  anySaves(
+    agents.map(({ agent }) => agent),
+    'output',
+  );
 
 export function UsagePage() {
   const navigate = useNavigate();
   const requested = Number(new URLSearchParams(usePlace().search).get('days'));
   const days = periods.find((period) => period === requested) ?? 14;
-  const [measure, setMeasure] = useState<Measure>('output');
   const usage = useResource<Usage>(withQuery('usage', { days }), undefined, { keep: true });
   const { data, reload } = usage;
-  usePolling(reload, data?.status.reading ? 2_000 : 60_000);
+  usePolling(reload, readingWait(data?.status));
 
   if (!data)
     return (
@@ -63,59 +68,74 @@ export function UsagePage() {
         <FirstReading status={data.status} />
       </>
     );
-  const note = measures.find(({ value }) => value === measure)!.note;
   return (
     <>
       <PageHeader title="AI usage" detail={<ReadingState status={data.status} />}>
         <Choices
           label="Period"
           value={days}
-          options={periods.map((value) => ({ value, label: `${value} days` }))}
+          options={periods.map((value) => ({ value, label: periodText(value) }))}
           onChange={(value) => navigate(withQuery('/usage', { days: value }))}
         />
       </PageHeader>
       {usage.error && <Problem message={usage.error} retry={reload} />}
       <div className={`space-y-5 ${usage.stale ? 'opacity-60' : ''}`}>
-        <Totals data={data} days={days} />
-        <Panel
-          title="By day"
-          icon={ChartColumn}
-          aside={
-            <Choices label="Measure" value={measure} options={measures} onChange={setMeasure} />
-          }
-        >
-          <ColumnChart
-            label={`${measures.find(({ value }) => value === measure)!.label} per day and agent`}
-            series={agentSeries}
-            format={measure === 'output' ? compact : count}
-            formatTick={compact}
-            height={230}
-            columns={data.days.map((item) => ({
-              key: item.day,
-              tick: shortDay(item.day),
-              title: longDay(item.day),
-              values: Object.fromEntries(
-                Object.entries(item.agents).map(([agent, amounts]) => [agent, amounts[measure]]),
-              ),
-            }))}
-          />
-          <p className="text-xs text-base-content/70">{note}</p>
-        </Panel>
-        <Agents data={data} />
-        <div className="grid items-start gap-5 lg:grid-cols-2">
-          <Ranking
-            title="Projects"
-            icon={FolderKanban}
-            items={data.projects}
-            unnamed="No project"
-          />
-          <Ranking title="Models" icon={Cpu} items={data.models} unnamed="Unknown model" />
-        </div>
-        <RecentConversations data={data} />
+        <UsageDetails data={data} />
       </div>
     </>
   );
 }
+
+// The period comes from the data, because it can still be the earlier one while another loads.
+export function UsageDetails({ data }: { data: Usage }) {
+  const [chosen, setMeasure] = useState<Measure>('output');
+  const available = tokensSaved(data)
+    ? measures
+    : measures.filter(({ value }) => value !== 'output');
+  const measure = available.includes(measureOf(chosen)) ? chosen : 'responses';
+  const { label, note } = measureOf(measure);
+  const silent = data.agents.filter(({ agent }) => !savesAmount(agent, 'output'));
+  // A year of days is too narrow to read or to point at.
+  const weekly = data.days.length > 90;
+  return (
+    <>
+      <Totals data={data} />
+      <Panel
+        title={weekly ? 'By week' : 'By day'}
+        icon={ChartColumn}
+        aside={
+          <Choices label="Measure" value={measure} options={available} onChange={setMeasure} />
+        }
+      >
+        <ColumnChart
+          label={`${label} per ${weekly ? 'week' : 'day'} and agent`}
+          unit={weekly ? 'Week' : 'Day'}
+          series={agentSeries}
+          format={measure === 'output' ? compact : count}
+          formatTick={compact}
+          height={230}
+          columns={(weekly ? weekColumns : dayColumns)(data.days, measure)}
+        />
+        <p className="text-xs text-base-content/70">
+          {note}
+          {measure === 'output' &&
+            silent.map((agent) => ` ${agent.label} does not save them.`).join('')}
+          {weekly && ' Agents delete old conversation files, so earlier use can be missing.'}
+        </p>
+      </Panel>
+      <Agents data={data} />
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <Ranking title="Projects" icon={FolderKanban} items={data.projects} unnamed="No project" />
+        <Ranking title="Models" icon={Cpu} items={data.models} unnamed="Unknown model" />
+      </div>
+      <RecentConversations data={data} />
+    </>
+  );
+}
+
+// The first reading starts a moment after the person allows it.
+export const readingWait = (status?: Usage['status']) =>
+  status?.enabled && (status.reading || !(status.lastReadAt || status.failed)) ? 2_000 : 60_000;
 
 export function ReadingState({ status }: { status: Usage['status'] }) {
   if (status.reading && status.progress) {
@@ -144,13 +164,13 @@ function FirstReading({ status }: { status: Usage['status'] }) {
 }
 
 function change(current: number, previous: number, days: number) {
-  if (!previous) return `None in the previous ${days} days`;
+  if (!previous) return `None in the previous ${periodText(days)}`;
   const difference = Math.round(((current - previous) / previous) * 100);
   const sign = difference > 0 ? '+' : difference < 0 ? '−' : '';
-  return `${sign}${count(Math.abs(difference))}% from the previous ${days} days`;
+  return `${sign}${count(Math.abs(difference))}% from the previous ${periodText(days)}`;
 }
 
-function Totals({ data, days }: { data: Usage; days: number }) {
+function Totals({ data }: { data: Usage }) {
   const tiles = [
     ['Conversations', 'conversations'],
     ['Prompts', 'prompts'],
@@ -158,31 +178,42 @@ function Totals({ data, days }: { data: Usage; days: number }) {
     ['Tokens written', 'output'],
   ] as const;
   const { previous } = data;
+  const days = data.days.length;
+  const comparable = [...data.agents.map(({ agent }) => agent), ...data.previousAgents].every(
+    (agent) => savesAmount(agent, 'output'),
+  );
+  const detail = (key: (typeof tiles)[number][1]) => {
+    if (key === 'output' && !tokensSaved(data)) return 'Not saved by these agents';
+    if (!previous) return undefined;
+    if (key === 'output' && !comparable) return 'No comparison, because some tokens are not saved';
+    return change(data.totals[key], previous[key], days);
+  };
   return (
     <div className="space-y-2">
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-box border border-base-content/15 bg-base-300 lg:grid-cols-4">
         {tiles.map(([label, key]) => (
           <div key={key} className="space-y-1 bg-base-100 p-4 sm:p-5">
             <dt className="text-sm text-base-content/70">{label}</dt>
-            <dd className="text-2xl font-semibold sm:text-3xl">{compact(data.totals[key])}</dd>
-            {previous && (
-              <dd className="text-xs text-base-content/70">
-                {change(data.totals[key], previous[key], days)}
-              </dd>
-            )}
+            <dd className="text-2xl font-semibold sm:text-3xl">
+              {key === 'output' && !tokensSaved(data) ? '—' : compact(data.totals[key])}
+            </dd>
+            {detail(key) && <dd className="text-xs text-base-content/70">{detail(key)}</dd>}
           </div>
         ))}
       </dl>
       {!previous && data.agents.length > 0 && (
         <p className="text-xs text-base-content/70">
-          No comparison: the conversation files do not cover the previous {days} days.
+          No comparison: the conversation files do not cover the previous {periodText(days)}.
         </p>
       )}
     </div>
   );
 }
 
-const reportsInput = (agent: HistoryAgent) => agent !== 'copilot';
+const NotSaved = () => (
+  <p className="text-xs text-base-content/70">— GitHub Copilot does not save this number.</p>
+);
+const tokenAmounts = ['input', 'cached', 'output'] as const;
 function Agents({ data }: { data: Usage }) {
   return (
     <Panel title="By agent">
@@ -206,8 +237,8 @@ function Agents({ data }: { data: Usage }) {
               <tbody className="tabular-nums">
                 {data.agents.map((item) => (
                   <tr key={item.agent}>
-                    <td className="pl-0">
-                      <span className="flex items-center gap-2 whitespace-nowrap">
+                    <td className="min-w-40 pl-0">
+                      <span className="flex items-center gap-2">
                         <AgentIcon agent={item.agent} />
                         {item.label}
                       </span>
@@ -216,24 +247,18 @@ function Agents({ data }: { data: Usage }) {
                     <td className="text-right">{count(item.prompts)}</td>
                     <td className="text-right">{count(item.responses)}</td>
                     <td className="text-right">{count(item.tools)}</td>
-                    <td className="text-right">
-                      {reportsInput(item.agent) ? compact(item.input) : '—'}
-                    </td>
-                    <td className="text-right">
-                      {reportsInput(item.agent) ? compact(item.cached) : '—'}
-                    </td>
-                    <td className="text-right">{compact(item.output)}</td>
+                    {tokenAmounts.map((amount) => (
+                      <td key={amount} className="text-right">
+                        {savesAmount(item.agent, amount) ? compact(item[amount]) : '—'}
+                      </td>
+                    ))}
                     <td className="pr-0 text-right whitespace-nowrap">{timeAgo(item.lastAt)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {data.agents.some(({ agent }) => !reportsInput(agent)) && (
-            <p className="text-xs text-base-content/70">
-              — GitHub Copilot does not save the tokens that it reads.
-            </p>
-          )}
+          {data.agents.some(({ agent }) => !savesAmount(agent, 'input')) && <NotSaved />}
         </>
       ) : (
         <Empty icon={ChartColumn} title="No use in this period">
@@ -259,33 +284,38 @@ function Ranking({
   unnamed: string;
 }) {
   const [all, setAll] = useState(false);
-  const ranked = [...items].sort((a, b) => b.output - a.output);
-  const largest = ranked[0]?.output ?? 0;
+  const { measure, items: ranked } = rankUsage(items);
   if (!ranked.length) return null;
+  const unit = measureOf(measure).label;
+  const saved = ({ agents }: NamedUsage) => anySaves(agents, measure);
+  const visible = all ? ranked : ranked.slice(0, firstNames);
   return (
-    <Panel title={title} icon={icon} aside={<span className="text-xs">Tokens written</span>}>
+    <Panel title={title} icon={icon} aside={<span className="text-xs">{unit}</span>}>
       <ul className="space-y-3 text-sm">
-        {(all ? ranked : ranked.slice(0, firstNames)).map((item) => (
+        {visible.map((item) => (
           <li key={item.name} className="space-y-1">
             <div className="flex items-baseline justify-between gap-3">
               <span className="min-w-0 truncate" title={item.name}>
                 {item.name || unnamed}
               </span>
-              <span className="tabular-nums">{compact(item.output)}</span>
+              <span className="tabular-nums">{saved(item) ? compact(item[measure]) : '—'}</span>
             </div>
             <progress
               className="progress h-1.5 text-emerald-600 dark:text-emerald-500"
-              value={item.output}
-              max={largest || 1}
-              aria-label={`${item.name || unnamed}: ${compact(item.output)} tokens written`}
+              value={item[measure]}
+              max={ranked[0][measure] || 1}
+              aria-label={`${item.name || unnamed}: ${
+                saved(item) ? compact(item[measure]) : 'unknown'
+              } ${unit.toLowerCase()}`}
             />
             <p className="text-xs text-base-content/70">
               {plural(item.conversations, 'conversation')}, {plural(item.prompts, 'prompt')} ·{' '}
-              {item.agents.map(agentName).join(', ')}
+              {item.agents.map(sourceName).join(', ')}
             </p>
           </li>
         ))}
       </ul>
+      {!visible.every(saved) && <NotSaved />}
       {ranked.length > firstNames && (
         <button
           type="button"
@@ -302,8 +332,6 @@ function Ranking({
 function RecentConversations({ data }: { data: Usage }) {
   const { href } = useWorkContext();
   if (!data.conversations.length) return null;
-  const amounts = (item: UsageAmounts) =>
-    `${plural(item.prompts, 'prompt')}, ${plural(item.responses, 'response')}, ${compact(item.output)} tokens written`;
   return (
     <Panel title="Recent conversations" icon={MessagesSquare}>
       <ul className="divide-y divide-base-content/15">
@@ -314,9 +342,9 @@ function RecentConversations({ data }: { data: Usage }) {
             </span>
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="font-medium break-words">
-                {item.projects.join(', ') || agentName(item.agent)}
+                {item.projects.join(', ') || sourceName(item.agent)}
               </p>
-              <p className="text-base-content/80">{amounts(item)}</p>
+              <p className="text-base-content/80">{conversationAmounts(item)}</p>
               {item.tasks.map((task) => (
                 <p key={task.id} className="break-words">
                   Task:{' '}
@@ -369,23 +397,31 @@ export function HistoryConsent({
   return (
     <Panel title={title} icon={icon} className="max-w-3xl">
       <p className="text-sm leading-relaxed">
-        Codex, Claude Code, GitHub Copilot and OpenCode save every conversation in files on this
-        computer. WID can read those files to count their use and to find credentials that appeared
-        in them.
+        Codex, Claude Code, GitHub Copilot (CLI and VS Code) and OpenCode save every conversation in
+        files on this computer. WID can read those files to count their use, to show the
+        conversations that nobody recorded and to find credentials that appeared in them.
       </p>
       <dl className="space-y-3 text-sm leading-relaxed">
         <div>
           <dt className="font-medium">What WID keeps</dt>
           <dd className="text-base-content/80">
-            Counts, dates, model names, project folder names, conversation IDs, and the type and a
-            fingerprint of each exposed credential.
+            Counts, dates, model names, project folder names, conversation IDs, the WID tasks that
+            each conversation wrote to, and the type and a fingerprint of each exposed credential.
           </dd>
         </div>
         <div>
-          <dt className="font-medium">What WID never keeps or sends</dt>
+          <dt className="font-medium">What WID never keeps</dt>
           <dd className="text-base-content/80">
-            The text of the conversations and the credentials themselves. Nothing leaves this
-            computer.
+            The text of the conversations and the credentials themselves. WID sends nothing from
+            this computer.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium">What your agents can read</dt>
+          <dd className="text-base-content/80">
+            The counts, the model and project names, and the conversations without a record. An
+            agent sends what it reads to its model provider. The exposed credentials are only in
+            this dashboard.
           </dd>
         </div>
         <div>

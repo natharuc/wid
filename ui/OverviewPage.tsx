@@ -9,8 +9,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { savesAmount } from '../src/domain/usage-measures';
 import { withQuery, type Exposures, type Overview, type PromptChecks, type Usage } from './api';
 import { ColumnChart, type Series } from './ColumnChart';
+import { UnfinishedReading } from './ConversationsWithoutRecord';
 import { CopySummary } from './CopySummary';
 import { DayRecords } from './DayRecords';
 import {
@@ -31,6 +33,7 @@ import { AgentIcon, Empty, Loading, PageHeader, Panel, Problem } from './parts';
 import { checkedAgents, checkState } from './PromptChecks';
 import { Link } from './router';
 import { TaskLine } from './TaskLine';
+import { ReadingState, readingWait } from './UsagePage';
 import { usePolling, useResource } from './useResource';
 import { useWorkContext } from './WorkContext';
 
@@ -50,11 +53,15 @@ export function OverviewPage() {
     keep: true,
   });
   const data = overview.data;
+  // Conversations change without a new record in the journal.
+  usePolling(overview.reload, data?.withoutRecord?.state === 'reading' ? 5_000 : undefined);
   // Before the first record of the day, the last working day is the useful answer.
   const latest = data?.digests.find((digest) => digest.items.length > 0);
   const current = data?.days.find(({ day }) => day === latest?.day);
   const estimated = current?.minutes.human_estimated ?? 0;
   const open = data ? data.counts.active + data.counts.blocked : 0;
+  const shownDay = latest?.day ?? today;
+  const withoutRecord = data?.withoutRecord?.days[shownDay] ?? 0;
 
   return (
     <>
@@ -100,6 +107,14 @@ export function OverviewPage() {
                   .
                 </Empty>
               )}
+              {withoutRecord > 0 && (
+                <p className="border-t border-base-content/15 pt-3">
+                  <More href={href(dayPath(shownDay))}>
+                    {plural(withoutRecord, 'AI conversation')} without a record
+                  </More>
+                </p>
+              )}
+              {data.withoutRecord && <UnfinishedReading state={data.withoutRecord.state} />}
             </Panel>
             {data.days.some(({ tasks }) => tasks > 0) && (
               <Panel
@@ -185,7 +200,8 @@ function More({ href, children }: { href: string; children: ReactNode }) {
 function SecuritySummary() {
   const found = useResource<Exposures>('exposures');
   const checks = useResource<PromptChecks>('prompt-checks');
-  usePolling(found.reload);
+  const status = found.data?.status;
+  usePolling(found.reload, readingWait(status));
   usePolling(checks.reload);
   const open = found.data?.exposures.filter(
     (item) => item.state === 'open' && item.kind === 'credential',
@@ -198,7 +214,7 @@ function SecuritySummary() {
       aside={<More href={pagePaths.security}>Review</More>}
     >
       {found.error && <p className="text-sm">{found.error}</p>}
-      {found.data && !found.data.status.enabled && (
+      {status && !status.enabled && (
         <p className="text-sm text-base-content/80">
           Conversations are not checked for exposed credentials.{' '}
           <Link href={pagePaths.usage} className="link">
@@ -206,7 +222,7 @@ function SecuritySummary() {
           </Link>
         </p>
       )}
-      {found.data?.status.enabled && open && (
+      {status?.enabled && open && (open.length > 0 || status.lastReadAt) && (
         <div className="flex items-start gap-3">
           <KeyRound
             size={18}
@@ -222,6 +238,7 @@ function SecuritySummary() {
           </div>
         </div>
       )}
+      <Unfinished status={status} />
       {checks.data && (
         <ul
           className="space-y-1.5 border-t border-base-content/15 pt-3 text-sm"
@@ -244,10 +261,20 @@ function SecuritySummary() {
   );
 }
 
+// Until the files were read once, a missing number is unknown and not zero.
+function Unfinished({ status }: { status?: Usage['status'] }) {
+  if (!status?.enabled || (status.lastReadAt && !status.failed)) return null;
+  return (
+    <p className="text-sm text-base-content/80">
+      <ReadingState status={status} />
+    </p>
+  );
+}
+
 function UsageSummary() {
   const usage = useResource<Usage>('usage?days=7');
-  usePolling(usage.reload);
   const data = usage.data;
+  usePolling(usage.reload, readingWait(data?.status));
   return (
     <Panel
       title="AI usage, 7 days"
@@ -263,7 +290,7 @@ function UsageSummary() {
           </Link>
         </p>
       )}
-      {data?.status.enabled && (
+      {data?.status.enabled && (data.agents.length > 0 || data.status.lastReadAt) && (
         <>
           <div>
             <p className="text-2xl font-semibold">{count(data.totals.prompts)}</p>
@@ -278,7 +305,9 @@ function UsageSummary() {
                   <AgentIcon agent={item.agent} />
                   <span className="flex-1">{item.label}</span>
                   <span className="tabular-nums text-base-content/80">
-                    {compact(item.output)} tokens written
+                    {savesAmount(item.agent, 'output')
+                      ? `${compact(item.output)} tokens written`
+                      : plural(item.responses, 'response')}
                   </span>
                 </li>
               ))}
@@ -286,6 +315,7 @@ function UsageSummary() {
           )}
         </>
       )}
+      <Unfinished status={data?.status} />
     </Panel>
   );
 }

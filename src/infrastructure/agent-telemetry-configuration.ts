@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { parse as parseToml } from 'smol-toml';
-import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser';
+import { parse, type ParseError } from 'jsonc-parser';
+import { WorkError } from '../domain/work.js';
 import {
   telemetryAgents,
   telemetrySources,
@@ -10,8 +10,11 @@ import {
 } from '../domain/ai-telemetry-sources.js';
 import { telemetryKey, telemetryKeyHeader, telemetryPath } from './ai-call-telemetry-access.js';
 import { agentPaths } from './agent-catalog.js';
-import { atomicWrite } from './settings.js';
-import { optionalRegularFile } from './private-network-directory.js';
+import { editAgentFiles, readAgentFile } from './agent-files.js';
+import { removeValue, setValue } from './json-settings.js';
+
+const clientHeader = 'x-wid-client';
+const metricsComment = '# WID local request metrics';
 
 function localEndpoint(port: number, agent: TelemetryAgent) {
   return `http://127.0.0.1:${port}${telemetryPath}/${agent}`;
@@ -29,18 +32,22 @@ function addCodexMetrics(config: string, endpoint: string, key: string) {
   const otel = parsed.otel as Record<string, unknown> | undefined;
   if (otel && (Object.hasOwn(otel, 'metrics_exporter') || Object.hasOwn(otel, 'headers_helper')))
     return config;
-  const exporter = `metrics_exporter = { otlp-http = { endpoint = ${JSON.stringify(endpoint + '/v1/metrics')}, protocol = "json", headers = { "x-wid-client" = "wid", "${telemetryKeyHeader}" = ${JSON.stringify(key)} } } }`;
-  const marker = `# WID local request metrics\n${exporter}\n`;
+  const exporter = `metrics_exporter = { otlp-http = { endpoint = ${JSON.stringify(endpoint + '/v1/metrics')}, protocol = "json", headers = { "${clientHeader}" = "wid", "${telemetryKeyHeader}" = ${JSON.stringify(key)} } } }`;
+  const eol = config.includes('\r\n') ? '\r\n' : '\n';
+  const marker = `${metricsComment}${eol}${exporter}${eol}`;
   let result: string;
-  if (!otel) result = `${config.trimEnd()}\n\n[otel]\n${marker}`;
+  if (!otel) result = `${config.trimEnd()}${eol}${eol}[otel]${eol}${marker}`;
   else {
     const header = /^[\t ]*\[[\t ]*otel[\t ]*\][\t ]*(?:#[^\r\n]*)?\r?\n/m.exec(config);
     if (!header) return config;
     const end = header.index + header[0].length;
     result = config.slice(0, end) + marker + config.slice(end);
   }
-  parseToml(result);
-  return result;
+  // Text that only looks like the table must not receive the metrics.
+  const { otel: updated, ...rest } = parseToml(result) as { otel?: Record<string, unknown> };
+  const { metrics_exporter: added, ...others } = updated ?? {};
+  const same = isDeepStrictEqual({ ...rest, otel: others }, { ...parsed, otel: { ...otel } });
+  return added && same ? result : config;
 }
 
 function addGeminiMetrics(config: string, endpoint: string, key: string) {
@@ -60,17 +67,50 @@ function addGeminiMetrics(config: string, endpoint: string, key: string) {
     otlpProtocol: 'http',
     useCollector: true,
     otlpEndpoint: endpoint,
-    otlpHeaders: { 'x-wid-client': 'wid', [telemetryKeyHeader]: key },
+    otlpHeaders: { [clientHeader]: 'wid', [telemetryKeyHeader]: key },
     logPrompts: false,
     traces: false,
   };
-  const source = config || '{}\n';
-  return applyEdits(
-    source,
-    modify(source, ['telemetry'], telemetry, {
-      formattingOptions: { tabSize: 2, insertSpaces: true },
-    }),
-  );
+  return setValue(config || '{}\n', ['telemetry'], telemetry);
+}
+
+function removeCodexMetrics(config: string) {
+  const parsed = parseToml(config);
+  const { metrics_exporter: exporter, ...others } = (parsed.otel ?? {}) as {
+    metrics_exporter?: { 'otlp-http'?: { headers?: Record<string, unknown> } };
+  };
+  if (exporter?.['otlp-http']?.headers?.[clientHeader] !== 'wid') return config;
+  const lines = config.split(/(?<=\n)/);
+  const start = lines.findIndex((line) => /^\s*\[\s*otel\s*\]/.test(line));
+  const next = lines.findIndex((line, index) => index > start && /^\s*\[/.test(line));
+  const end = next < 0 ? lines.length : next;
+  const kept = lines
+    .slice(start + 1, end)
+    .filter((line) => !/^\s*metrics_exporter\s*=/.test(line) && line.trim() !== metricsComment);
+  const empty = !kept.some((line) => line.trim());
+  const before = lines.slice(0, start);
+  if (empty && before.at(-1)?.trim() === '') before.pop();
+  const updated = [...before, ...(empty ? kept : [lines[start], ...kept]), ...lines.slice(end)];
+  // The rest of the file has to mean the same as before.
+  const { otel, ...rest } = parseToml(updated.join(''));
+  if (
+    start < 0 ||
+    !isDeepStrictEqual({ ...rest, otel: { ...(otel as object) } }, { ...parsed, otel: others })
+  )
+    throw new WorkError('The metrics of WID have a layout that WID cannot remove safely.', 409);
+  return updated.join('');
+}
+
+function removeGeminiMetrics(config: string) {
+  const telemetry = parse(config, [], { allowTrailingComma: true })?.telemetry;
+  if (telemetry?.otlpHeaders?.[clientHeader] !== 'wid') return config;
+  return removeValue(config, ['telemetry']);
+}
+
+// Only the metrics that WID added itself, for its removal.
+export function removeAgentTelemetry(agent: TelemetryAgent, config: string) {
+  const updated = agent === 'codex' ? removeCodexMetrics(config) : removeGeminiMetrics(config);
+  return updated.trim() ? updated : '';
 }
 
 export async function configureAgentTelemetry(options: {
@@ -86,18 +126,11 @@ export async function configureAgentTelemetry(options: {
     if (agent === 'gemini' && geminiTelemetryOverrides()) continue;
     try {
       const { config } = await agentPaths(agent, home);
-      const original = (await optionalRegularFile(config, 1024 * 1024)) ?? '';
       const endpoint = localEndpoint(port, agent);
       const key = telemetryKey(localOwnerKey, agent);
-      const updated =
-        agent === 'codex'
-          ? addCodexMetrics(original, endpoint, key)
-          : addGeminiMetrics(original, endpoint, key);
-      if (original === updated) continue;
-      await mkdir(dirname(config), { recursive: true });
-      if (((await optionalRegularFile(config, 1024 * 1024)) ?? '') !== original) continue;
-      await atomicWrite(config, updated);
-      results.push({ agent, configured: true });
+      const addMetrics = agent === 'codex' ? addCodexMetrics : addGeminiMetrics;
+      const edit = (original: string) => addMetrics(original, endpoint, key);
+      if (await editAgentFiles([{ path: config, edit }])) results.push({ agent, configured: true });
     } catch {
       results.push({ agent, configured: false });
     }
@@ -115,7 +148,7 @@ export async function configuredAgentTelemetryApplications(
       try {
         if (agent === 'gemini' && geminiTelemetryOverrides()) return undefined;
         const { config } = await agentPaths(agent, home);
-        const source = await optionalRegularFile(config, 1024 * 1024);
+        const source = await readAgentFile(config);
         if (!source) return undefined;
         const endpoint = localEndpoint(port, agent);
         const key = telemetryKey(localOwnerKey, agent);

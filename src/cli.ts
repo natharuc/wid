@@ -8,9 +8,11 @@ import {
   cliPath,
   composition,
   ensureServer,
+  isHealthy,
   readDesiredState,
-  setDesiredState,
   runServer,
+  serviceUrl,
+  setDesiredState,
   stopServer,
   supervise,
 } from './runtime.js';
@@ -61,13 +63,15 @@ async function main() {
   const { settings, agents } = composition(directory);
   if (values.help || command === 'help')
     return console.log(
-      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Detect agents; no automatic config writes\nwid agent <${agentIds.join('|')}> [--disable]\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid access               Print the local key for clients that use the HTTP address\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid network share|unshare --agent <id> [--consent]  Totals that an agent may read\nwid ai report|import     Request totals; import reads JSON from stdin with --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid security report      Alerts and coverage as JSON\nwid security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service. It sends none of your data.`,
+      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Show the agents on this computer\nwid agent <${agentIds.join('|')}> [--disable]\nwid disconnect           Turn off every agent before removing WID; keeps the journal\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid access               Print the local key for clients that use the HTTP address\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid network share|unshare --agent <id> [--consent]  Totals that an agent may read\nwid ai report|import     Request totals; import reads JSON from stdin with --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid security report      Alerts and coverage as JSON\nwid security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service. It sends none of your data.`,
     );
   switch (command) {
     case 'setup':
       await settings.update((current) => current);
       console.table(await agents.list());
-      console.log('Use wid agent <id> or the dashboard to activate WID.');
+      console.log(
+        'WID turns on each agent that it finds, once. Use wid agent <id> [--disable] or the dashboard to change one.',
+      );
       break;
     case 'start':
       await startRuntime(directory, !!values.background);
@@ -118,8 +122,17 @@ async function main() {
     case 'agent': {
       const id = z.enum(agentIds).parse(target);
       await agents.setEnabled(id, !values.disable);
-      if (id === 'claude' && values.disable) await agents.installClaudeHook(false);
       console.log(`${id}: ${values.disable ? 'disabled' : 'enabled'}. Open a new agent session.`);
+      break;
+    }
+    case 'disconnect': {
+      if (await isHealthy(await serviceUrl(directory), directory))
+        throw new Error('Stop WID first. While it runs, it turns on the agents that it finds.');
+      await settings.replaceDamaged();
+      const connections = await agents.disconnect();
+      for (const { agent, problem } of connections)
+        console.log(`${agent}: ${problem ?? 'WID removed'}`);
+      if (connections.some(({ problem }) => problem)) process.exitCode = 1;
       break;
     }
     case 'hook-install':

@@ -10,6 +10,7 @@ import type {
   WorkUnit,
 } from '../application/ports.js';
 import { contextKey } from '../domain/context.js';
+import { conversationId } from '../domain/conversation-id.js';
 import { eventText, searchTerms, taskText } from '../domain/search.js';
 import {
   statuses,
@@ -330,16 +331,22 @@ export class SqliteWorkStore implements WorkStore {
   }
 
   async sessionTasks(sessionIds: readonly string[]) {
-    // Agents record a conversation as its ID, as ID:part or as local_ID.
-    return this.reader.all<{ sessionId: string; taskId: string }>(
-      `SELECT wanted.value AS sessionId, events.task_id AS taskId
-         FROM json_each(?1) AS wanted JOIN events
-           ON events.session_id >= wanted.value AND events.session_id < wanted.value || ';'
-       UNION
-       SELECT wanted.value, events.task_id
-         FROM json_each(?1) AS wanted JOIN events ON events.session_id = 'local_' || wanted.value`,
-      JSON.stringify(sessionIds),
-    );
+    if (!sessionIds.length) return [];
+    const wanted = new Map(sessionIds.map((id) => [conversationId(id), id]));
+    // The index holds the names, so finding those of the wanted conversations reads no event.
+    const names = this.reader
+      .all<{ name: string }>(
+        'SELECT DISTINCT session_id AS name FROM events WHERE session_id IS NOT NULL',
+      )
+      .map(({ name }) => name)
+      .filter((name) => wanted.has(conversationId(name)));
+    return this.reader
+      .all<{ name: string; taskId: string }>(
+        `SELECT DISTINCT session_id AS name, task_id AS taskId FROM events
+         WHERE session_id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(names),
+      )
+      .map(({ name, taskId }) => ({ sessionId: wanted.get(conversationId(name))!, taskId }));
   }
 
   async tasksById(ids: readonly string[]) {

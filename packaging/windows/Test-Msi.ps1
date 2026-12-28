@@ -38,6 +38,14 @@ $finalize = Read-ExecuteSequence 'InstallFinalize'
 if ($removePrevious -le $initialize -or $removePrevious -ge $finalize) {
     throw 'The previous WID version must be removed inside the installation transaction.'
 }
+# The files of WID must still be there when the agents are turned off, and the service must not.
+$disconnect = Read-ExecuteSequence 'DisconnectAgents'
+if ($disconnect -le (Read-ExecuteSequence 'StopServices') -or $disconnect -ge (Read-ExecuteSequence 'RemoveFiles')) {
+    throw 'The agents must be turned off between the end of the service and the removal of its files.'
+}
+if ((Read-MsiValue "SELECT Condition FROM InstallExecuteSequence WHERE Action='DisconnectAgents'") -ne 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE') {
+    throw 'Only the removal of WID can turn off the agents.'
+}
 # 512 includes the current version in the versions that this package replaces.
 $replaced = Read-MsiValue "SELECT Attributes FROM Upgrade WHERE ActionProperty='WIX_UPGRADE_DETECTED'"
 if (!([int]$replaced -band 512)) { throw 'The MSI must replace an installed build of the same version.' }

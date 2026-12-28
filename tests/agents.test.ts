@@ -101,7 +101,7 @@ test('unowned WID entries are refused without changing global files or state', a
     await writeFile(join(home, '.codex', 'config.toml'), config);
     const settings = new SettingsStore(join(home, 'data'));
     const manager = new AgentManager(settings, '/wid/cli.js', home);
-    await assert.rejects(manager.setEnabled('codex', true), /does not belong/);
+    await assert.rejects(manager.setEnabled('codex', true), /another installation/);
     assert.equal(await readFile(join(home, '.codex', 'config.toml'), 'utf8'), config);
     assert.equal((await settings.read()).agents.codex, false);
     const managedElsewhere =
@@ -201,9 +201,6 @@ test('Copilot, Gemini and OpenCode configurations preserve JSONC, other servers 
       assert.equal(await readFile(paths.config, 'utf8'), conflict);
     }
     assert.equal((await manager.list()).length, 6);
-    const paths = await agentPaths('opencode', home);
-    await writeFile(paths.config, '{"mcp":{"existing":{"type":"local","command":["other"]}}}');
-    await assert.rejects(manager.setEnabled('opencode', true), /OpenCode 2/);
     const copilot = await agentPaths('copilot', home);
     await writeFile(copilot.config, '{ invalid json');
     await assert.rejects(manager.setEnabled('copilot', true), /Invalid/);

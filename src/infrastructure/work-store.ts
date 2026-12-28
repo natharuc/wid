@@ -9,6 +9,7 @@ import type {
   WorkUnit,
 } from '../application/ports.js';
 import { contextKey } from '../domain/context.js';
+import { conversationId } from '../domain/conversation-id.js';
 import { eventText, matchesTerms, searchTerms, taskText } from '../domain/search.js';
 import { eventDay } from '../domain/work-digest.js';
 import {
@@ -246,10 +247,10 @@ export class SqlWorkStore implements WorkStore {
     };
   }
   async sessionTasks(sessionIds: readonly string[]) {
+    const wanted = new Map(sessionIds.map((id) => [conversationId(id), id]));
     const pairs = new Map<string, { sessionId: string; taskId: string }>();
     for (const { taskId, source } of await this.events()) {
-      const recorded = source.sessionId?.replace(/^local_/, '');
-      const sessionId = sessionIds.find((id) => recorded === id || recorded?.startsWith(`${id}:`));
+      const sessionId = source.sessionId && wanted.get(conversationId(source.sessionId));
       if (sessionId) pairs.set(`${sessionId} ${taskId}`, { sessionId, taskId });
     }
     return [...pairs.values()];

@@ -14,6 +14,16 @@
     <Launch Condition="WID_OWNER_SID AND WID_OWNER_SID &lt;&gt; &quot;S-1-5-18&quot;"
             Message="The first WID installation must be started by its Windows user." />
 
+    <!-- Removing WID also removes its entries from the agents. An update keeps them. -->
+    <SetProperty Id="DisconnectAgents" Sequence="execute" Before="DisconnectAgents"
+                 Value="&quot;[WidRuntimeFolder]node.exe&quot; &quot;[WidApplicationFolder]dist\server\cli.js&quot; disconnect" />
+    <CustomAction Id="DisconnectAgents" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="DisconnectAgents" After="StopServices"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="WidInstallFolder" Name="WID">
         <Component Id="WidService" Guid="7DF7ADD9-FD83-4568-963F-B4C46B8EE40D">

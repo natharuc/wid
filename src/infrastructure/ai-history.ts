@@ -9,13 +9,16 @@ import {
   groupExposures,
   usageRange,
   usageReport,
+  type ConversationUsage,
   type ExposureReviews,
 } from '../domain/ai-history-report.js';
 import type { HistoryAgent } from '../domain/ai-history.js';
+import { conversationId } from '../domain/conversation-id.js';
 import { localDay } from '../domain/time.js';
 import type { HistoryProgress } from './ai-history-pass.js';
 import { AiHistoryStore } from './ai-history-store.js';
 import { atomicWrite, readOptional } from './settings.js';
+import { isSqliteDamage } from './sqlite-damage.js';
 import { workerFile } from './worker-file.js';
 
 export const exposureReviewSchema = z.object({
@@ -57,6 +60,11 @@ export class AiHistory {
   private progress: HistoryProgress | null = null;
   private lastReadAt = 0;
   private failed = false;
+  // Set when a request could not read the store. No other request tries, and waits, until a pass ends
+  // well. The pass replaces a damaged store.
+  private fault: 'damaged' | 'unreadable' | undefined;
+  // No thread starts while the pass is being ended.
+  private stopping = false;
   private closed = false;
   private reviewing: Promise<unknown> = Promise.resolve();
 
@@ -76,11 +84,13 @@ export class AiHistory {
     this.pass ??= this.runPass()
       .then(
         () => {
-          this.failed = false;
+          if (!this.fault) this.failed = false;
         },
         (error) => {
-          this.failed = !this.closed;
-          if (!this.closed) this.options.onError?.(error);
+          // A pass that was ended on purpose did not fail.
+          if (this.stopping) return;
+          this.failed = true;
+          this.options.onError?.(error);
         },
       )
       .finally(() => {
@@ -97,43 +107,103 @@ export class AiHistory {
     const key = createHmac('sha256', await this.options.journalKey())
       .update('wid-exposure-fingerprint-v1')
       .digest('hex');
-    if (this.closed) return;
-    await new Promise<void>((done, reject) => {
+    if (this.fault === 'damaged') await this.discard();
+    try {
+      await this.readFiles(key);
+    } catch (error) {
+      if (!isSqliteDamage(error)) throw error;
+      this.options.onError?.(error);
+      await this.discard();
+      await this.readFiles(key);
+    }
+    // A request can meet damage that this pass did not. The next pass replaces the store.
+    if (this.fault === 'damaged') return;
+    this.fault = undefined;
+    this.lastReadAt = Date.now();
+  }
+
+  private readFiles(key: string) {
+    return new Promise<void>((done, reject) => {
+      if (this.stopping) return reject(new Error('Reading the AI history was turned off.'));
       const worker = new Worker(workerFile('ai-history-worker', import.meta.url), {
         workerData: { home: this.options.home, database: this.database, key },
+        // The largest accepted record can take 3.5 GB while it is parsed. When a record does not fit,
+        // V8 can end the whole process and not only this thread.
+        resourceLimits: { maxOldGenerationSizeMb: 8192 },
       });
       this.worker = worker;
       worker.on('message', (message: { progress?: HistoryProgress }) => {
         if (message.progress) this.progress = message.progress;
       });
-      worker.on('error', reject);
-      worker.on('exit', (code) =>
-        code === 0 ? done() : reject(new Error('Reading the AI history stopped early.')),
-      );
+      let failure: unknown = new Error('Reading the AI history stopped early.');
+      worker.on('error', (error) => {
+        failure = error;
+      });
+      // Before its end, the thread can still have the files open.
+      worker.on('exit', (code) => (code === 0 ? done() : reject(failure)));
     });
-    this.lastReadAt = Date.now();
   }
 
   private open() {
-    if (!this.store && existsSync(this.database))
-      this.store = new AiHistoryStore(this.database, { readOnly: true });
+    if (this.fault) return undefined;
+    if (!this.store && existsSync(this.database)) {
+      const store = new AiHistoryStore(this.database, { readOnly: true });
+      // Another version wrote this file. The next pass starts it again.
+      if (store.current) this.store = store;
+      else store.close();
+    }
     return this.store;
+  }
+
+  private release() {
+    this.store?.close();
+    this.store = undefined;
+  }
+
+  // Everything in the store can be read again from the agents' files. What the person decided about
+  // the findings is in another file.
+  private async discard() {
+    // Until the files are gone, nobody may open them.
+    this.fault = 'damaged';
+    this.release();
+    // The write-ahead log goes first, because SQLite would apply it to the next file.
+    for (const suffix of ['-wal', '-shm', ''])
+      await rm(this.database + suffix, { force: true, maxRetries: 5, retryDelay: 50 });
+    this.fault = undefined;
+    this.lastReadAt = 0;
+  }
+
+  // What the store answers while reading is on. The journal shows it next to its own records, so a
+  // store that cannot be read gives no answer and no error. The status asked after it says so.
+  private async ask<T>(question: (store: AiHistoryStore) => T): Promise<T | undefined> {
+    if (!(await this.options.enabled())) return undefined;
+    try {
+      const store = this.open();
+      return store && question(store);
+    } catch (error) {
+      this.release();
+      this.fault = isSqliteDamage(error) ? 'damaged' : 'unreadable';
+      this.failed = true;
+      this.lastReadAt = 0;
+      this.options.onError?.(error);
+      this.refresh();
+      return undefined;
+    }
   }
 
   async status(): Promise<AiHistoryStatus> {
     const enabled = await this.options.enabled();
+    const sources = await this.ask((store) => store.coverage());
     return {
       enabled,
       reading: this.worker !== undefined,
       progress: this.progress,
       lastReadAt: this.lastReadAt ? new Date(this.lastReadAt).toISOString() : null,
       failed: this.failed,
-      sources: enabled
-        ? (this.open()?.coverage() ?? []).map(({ newest, ...source }) => ({
-            ...source,
-            newestAt: new Date(newest).toISOString(),
-          }))
-        : [],
+      sources: (sources ?? []).map(({ newest, ...source }) => ({
+        ...source,
+        newestAt: new Date(newest).toISOString(),
+      })),
     };
   }
 
@@ -144,27 +214,42 @@ export class AiHistory {
 
   async usage(days: number, timezone: string, now = Date.now()) {
     const range = usageRange(localDay(now, timezone), days, timezone);
-    const store = (await this.options.enabled()) ? this.open() : undefined;
-    return usageReport(
-      store?.usage(range.previousSlot, range.endSlot) ?? [],
-      range,
-      store?.firstUse() ?? new Map(),
-    );
+    const stored = await this.ask((store) => ({
+      rows: store.usage(range.previousSlot, range.endSlot),
+      firstUse: store.firstUse(),
+    }));
+    return usageReport(stored?.rows ?? [], range, stored?.firstUse ?? new Map());
   }
 
-  // Agents may add a prefix to the conversation ID that they record.
-  async conversations(sessionIds: Iterable<string>) {
-    const sessions = [...new Set(sessionIds)].flatMap((id) => {
-      const plain = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(id)?.[0];
-      return plain && plain !== id ? [id, plain] : [id];
+  // The conversations with these recorded IDs, and those that recorded something on the task.
+  async conversations(recorded: Iterable<string>, taskId?: string): Promise<ConversationUsage[]> {
+    const wanted = new Set([...recorded].map(conversationId));
+    const rows = await this.ask((store) => {
+      const named = store.sessions().filter((session) => wanted.has(conversationId(session)));
+      return store.sessionUsage([...named, ...(taskId ? store.taskSessions(taskId) : [])]);
     });
-    if (!sessions.length || !(await this.options.enabled())) return [];
-    return conversationUsage(this.open()?.sessionUsage(sessions) ?? []);
+    return conversationUsage(rows ?? []);
+  }
+
+  // The tasks on which each conversation recorded something, as its own files show it.
+  async linkedTasks(sessions: readonly string[]): Promise<Map<string, string[]>> {
+    const links = sessions.length ? await this.ask((store) => store.links(sessions)) : undefined;
+    const tasks = new Map<string, string[]>();
+    for (const { session, task } of links ?? [])
+      tasks.set(session, [...(tasks.get(session) ?? []), task]);
+    return tasks;
+  }
+
+  // The conversations in which a person wrote on a local day, with the amounts of that day.
+  async dayConversations(day: string, timezone: string): Promise<ConversationUsage[]> {
+    const { firstSlot, endSlot } = usageRange(day, 1, timezone);
+    const rows = await this.ask((store) => store.usage(firstSlot, endSlot));
+    return conversationUsage(rows ?? []).filter(({ prompts }) => prompts > 0);
   }
 
   async exposures() {
-    const store = (await this.options.enabled()) ? this.open() : undefined;
-    return groupExposures(store?.exposures() ?? [], await this.reviews());
+    const rows = await this.ask((store) => store.exposures());
+    return groupExposures(rows ?? [], await this.reviews());
   }
 
   private async reviews(): Promise<ExposureReviews> {
@@ -188,19 +273,44 @@ export class AiHistory {
     await atomicWrite(this.reviewsPath, `${JSON.stringify(reviews, null, 2)}\n`);
   }
 
-  private async stop() {
-    await this.worker?.terminate();
-    await this.pass;
-    this.store?.close();
-    this.store = undefined;
+  // Ends the pass in progress at once, because reading is something that the person allows. Each
+  // file is stored as a whole, so a later pass goes on with the others.
+  async stop() {
+    const interrupted = this.worker !== undefined;
+    this.stopping = true;
+    try {
+      await this.worker?.terminate();
+      await this.pass;
+    } finally {
+      this.stopping = false;
+    }
+    this.release();
+    // When reading is turned on again, everything written until then is missing.
+    this.lastReadAt = 0;
+    this.failed = false;
+    if (interrupted) this.forgetReading();
+  }
+
+  // The store notes the file that is being read, to leave out one that ends the whole process. Here
+  // the end was wanted, so the file is not to blame.
+  private forgetReading() {
+    if (!existsSync(this.database)) return;
+    try {
+      const store = new AiHistoryStore(this.database);
+      try {
+        store.forgetReading();
+      } finally {
+        store.close();
+      }
+    } catch {
+      // The next pass meets the same problem and handles it.
+    }
   }
 
   async erase() {
     await this.stop();
-    for (const suffix of ['', '-wal', '-shm'])
-      await rm(this.database + suffix, { force: true, maxRetries: 5, retryDelay: 50 });
+    await this.discard();
     await rm(this.reviewsPath, { force: true });
-    this.lastReadAt = 0;
   }
 
   async close() {

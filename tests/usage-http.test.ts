@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkService } from '../src/application/work-service.js';
+import { localDay } from '../src/domain/time.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import { AiHistory } from '../src/infrastructure/ai-history.js';
 import { readPromptChecks, recordPromptCheck } from '../src/infrastructure/prompt-check-log.js';
@@ -14,6 +15,8 @@ import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
 import { createApp } from '../src/interface/http.js';
 
 const session = '11111111-1111-4111-8111-111111111111';
+const unnamed = '22222222-2222-4222-8222-222222222222';
+const forgotten = '33333333-3333-4333-8333-333333333333';
 const secret = `${'gh'}p_${'aB3dE5fG7hJ9'.repeat(3)}`;
 
 test('usage and exposures over HTTP require consent, link to tasks and accept reviews', async (t) => {
@@ -46,6 +49,41 @@ test('usage and exposures over HTTP require consent, link to tasks and accept re
     { title: 'Review the release', context: 'Synthetic QA', idempotencyKey: 'usage-http' },
     { agent: 'codex', sessionId: session },
   );
+  // One conversation records on the task without giving its session, and the other records nothing.
+  const projects = join(home, '.claude', 'projects', 'beta');
+  await mkdir(projects, { recursive: true });
+  for (const [sessionId, tool] of [
+    [unnamed, 'mcp__wid__wid_record_event'],
+    [forgotten, 'Read'],
+  ])
+    await writeFile(
+      join(projects, `${sessionId}.jsonl`),
+      [
+        { type: 'user', uuid: sessionId, message: { content: 'Synthetic request.' } },
+        {
+          type: 'assistant',
+          message: {
+            id: `answer-${sessionId}`,
+            model: 'claude-test',
+            usage: { input_tokens: 5, output_tokens: 3 },
+            content: [
+              { type: 'tool_use', id: `call-${sessionId}`, name: tool, input: { taskId: task.id } },
+            ],
+          },
+        },
+        {
+          type: 'user',
+          message: {
+            content: [{ type: 'tool_result', tool_use_id: `call-${sessionId}`, content: 'Done.' }],
+          },
+        },
+      ]
+        .map(
+          (record) =>
+            `${JSON.stringify({ timestamp: now, sessionId, cwd: '/work/beta', ...record })}\n`,
+        )
+        .join(''),
+    );
   const settings = new SettingsStore(data);
   const aiHistory = new AiHistory({
     directory: data,
@@ -84,6 +122,12 @@ test('usage and exposures over HTTP require consent, link to tasks and accept re
   const before = await get('usage?days=7');
   assert.equal(before.status.enabled, false);
   assert.equal(before.totals.responses, 0);
+  const today = localDay(now, before.timezone);
+  assert.deepEqual((await get(`day/${today}`)).withoutRecord, {
+    state: 'off',
+    conversations: [],
+  });
+  assert.deepEqual((await get('overview?days=2')).withoutRecord, { state: 'off', days: {} });
   assert.equal((await post('usage/settings', { enabled: true })).status, 400);
   assert.equal((await settings.read()).aiHistory, false);
 
@@ -93,10 +137,35 @@ test('usage and exposures over HTTP require consent, link to tasks and accept re
   assert.equal(usage.days.length, 7);
   assert.deepEqual(
     { prompts: usage.totals.prompts, output: usage.totals.output, models: usage.models.length },
-    { prompts: 1, output: 10, models: 1 },
+    { prompts: 3, output: 16, models: 2 },
   );
-  assert.deepEqual(usage.conversations[0].tasks, [{ id: task.id, title: task.title }]);
-  assert.equal((await get(`tasks/${task.id}`)).conversations[0].session, session);
+  const link = { id: task.id, title: task.title };
+  assert.deepEqual(
+    new Map(
+      usage.conversations.map((item: { session: string; tasks: unknown }) => [
+        item.session,
+        item.tasks,
+      ]),
+    ),
+    new Map([
+      [session, [link]],
+      [unnamed, [link]],
+      [forgotten, []],
+    ]),
+  );
+  const shown = (await get(`tasks/${task.id}`)).conversations as { session: string }[];
+  assert.deepEqual(shown.map((item) => item.session).sort(), [session, unnamed]);
+  const { withoutRecord } = await get(`day/${today}`);
+  assert.equal(withoutRecord.state, 'complete');
+  assert.deepEqual(
+    withoutRecord.conversations.map((item: { session: string; agent: string }) => [
+      item.session,
+      item.agent,
+    ]),
+    [[forgotten, 'claude']],
+  );
+  assert.equal((await get('overview?days=2')).withoutRecord.days[today], 1);
+  assert.equal((await get(`day/${today}?context=Synthetic%20QA`)).withoutRecord, null);
 
   const listed = await fetch(`${url}exposures`);
   const text = await listed.text();
@@ -104,7 +173,7 @@ test('usage and exposures over HTTP require consent, link to tasks and accept re
   const [exposure] = JSON.parse(text).exposures;
   assert.equal(exposure.state, 'open');
   assert.deepEqual(exposure.origins, ['typed']);
-  assert.deepEqual(exposure.conversations[0].tasks, [{ id: task.id, title: task.title }]);
+  assert.deepEqual(exposure.conversations[0].tasks, [link]);
   assert.equal(
     (await post('exposures/review', { keys: [exposure.key], state: 'lost' })).status,
     400,
@@ -134,4 +203,5 @@ test('usage and exposures over HTTP require consent, link to tasks and accept re
 
   assert.equal((await post('usage/settings', { enabled: false, erase: true })).status, 200);
   assert.deepEqual((await get('exposures')).exposures, []);
+  assert.equal((await get(`day/${today}`)).withoutRecord.state, 'off');
 });

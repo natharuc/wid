@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
 import type { Digest } from './api';
+import { CopyButton } from './CopyButton';
 import { fullDay, humanTime } from './format';
 import { outcomeLabel } from './labels';
 
@@ -26,33 +25,10 @@ export function summaryText(digest: Digest, time?: DayTime) {
   ].join('\n');
 }
 
-export function CopySummary({ digest, time }: { digest: Digest; time?: DayTime }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  useEffect(() => {
-    if (state === 'idle') return;
-    const timer = window.setTimeout(() => setState('idle'), 2500);
-    return () => window.clearTimeout(timer);
-  }, [state]);
-  const copy = () =>
-    navigator.clipboard.writeText(summaryText(digest, time)).then(
-      () => setState('copied'),
-      () => setState('failed'),
-    );
-  return (
-    <button
-      type="button"
-      className="btn btn-sm bg-base-100"
-      disabled={!digest.items.length}
-      onClick={() => void copy()}
-    >
-      {state === 'copied' ? (
-        <Check size={15} aria-hidden="true" />
-      ) : (
-        <Copy size={15} aria-hidden="true" />
-      )}
-      <span aria-live="polite">
-        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Could not copy' : 'Copy summary'}
-      </span>
-    </button>
-  );
-}
+export const CopySummary = ({ digest, time }: { digest: Digest; time?: DayTime }) => (
+  <CopyButton
+    label="Copy summary"
+    text={() => summaryText(digest, time)}
+    disabled={!digest.items.length}
+  />
+);

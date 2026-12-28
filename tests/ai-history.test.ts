@@ -1,19 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {
-  appendFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  utimes,
-  writeFile,
-} from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
@@ -25,55 +15,21 @@ import {
   type HistoryAgent,
   type UsageRow,
 } from '../src/domain/ai-history.js';
-import { AiHistory } from '../src/infrastructure/ai-history.js';
+import { credentialMatches, mayContainSensitive } from '../src/domain/local-protection.js';
 import { runHistoryPass } from '../src/infrastructure/ai-history-pass.js';
 import { AiHistoryStore } from '../src/infrastructure/ai-history-store.js';
-
-const uuid = (digit: number) => `${String(digit).repeat(8)}-1111-4111-8111-111111111111`;
-const today = Date.parse('2026-12-20T15:00:00.000Z');
-const at = (minute: number, day = 0) =>
-  new Date(today - day * 86_400_000 + minute * 60_000).toISOString();
-const lines = (...records: unknown[]) =>
-  records.map((record) => JSON.stringify(record)).join('\n') + '\n';
-const fill = (length: number) =>
-  Array.from({ length }, (_, index) => 'aB3dE5fG7hJ9kL2mN4pQ6rS8tU1v'[(index * 5 + 2) % 28]).join(
-    '',
-  );
-const typedSecret = `${'gh'}p_${fill(36)}`;
-const fileSecret = `sk-${'ant'}-api03-${fill(93)}AA`;
-
-async function fixture(t: { after: (action: () => Promise<void>) => void }) {
-  const root = await mkdtemp(join(tmpdir(), 'wid-ai-history-'));
-  const home = join(root, 'home');
-  const directory = join(root, 'data');
-  let enabled = true;
-  const errors: unknown[] = [];
-  const history = new AiHistory({
-    directory,
-    home,
-    enabled: async () => enabled,
-    journalKey: async () => 'k'.repeat(43),
-    onError: (error) => errors.push(error),
-  });
-  t.after(async () => {
-    await history.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
-  });
-  const put = async (path: string, content: string | Buffer) => {
-    await mkdir(dirname(join(home, path)), { recursive: true });
-    await writeFile(join(home, path), content);
-    return join(home, path);
-  };
-  return {
-    home,
-    directory,
-    history,
-    errors,
-    put,
-    setEnabled: (value: boolean) => (enabled = value),
-    usage: () => history.usage(7, 'America/Sao_Paulo', today),
-  };
-}
+import {
+  at,
+  codexHeader,
+  fileSecret,
+  fill,
+  fixture,
+  lines,
+  ordered,
+  today,
+  typedSecret,
+  uuid,
+} from './ai-history-fixture.js';
 
 const codexTokens = (total: number) => ({
   input_tokens: 1000,
@@ -465,6 +421,34 @@ test('personal data is counted by project, and sample or expired values are left
   );
 });
 
+test('the quick check of a record lets everything through that the full search finds', () => {
+  // A record is checked before its bytes are decoded.
+  const passes = (text: string) =>
+    mayContainSensitive(Buffer.from(JSON.stringify({ text })).toString('latin1'));
+  const separators = ['', '.'].flatMap((first) =>
+    ['', '.'].flatMap((second) => ['', '-'].map((last) => [first, second, last])),
+  );
+  const labels = [
+    'CPF ',
+    'cpf:\t',
+    'CPF do titular é "',
+    `CPF ${'é'.repeat(47)}`,
+    `CPF${'😀'.repeat(48)}`,
+    'CPF:\u001b[m ',
+  ];
+  for (const label of labels)
+    for (const [first, second, last] of separators) {
+      const text = `${label}529${first}982${second}247${last}25`;
+      // Eleven digits alone are mostly another number.
+      assert.equal(credentialMatches(text).length, first || second || last ? 1 : 0, text);
+      assert.equal(passes(text), true, text);
+    }
+  const header = `Authorization:\tBearer\t${fill(40)}`;
+  assert.equal(credentialMatches(header).length, 1);
+  assert.equal(passes(header), true);
+  assert.equal(passes('The CPF is checked in step 12. It took 250 ms.'), false);
+});
+
 test('reading continues where it stopped and survives compression, rewrites and removal', async (t) => {
   const { history, put, usage, home } = await fixture(t);
   const name = `.codex/sessions/rollout-a-${uuid(1)}.jsonl`;
@@ -568,20 +552,6 @@ test('a message from a schedule or another agent is not counted as a prompt of t
   assert.deepEqual(exposure.origins, ['context']);
 });
 
-// Codex identifiers start with their time of creation. A higher number is a later one.
-const ordered = (number: number) => `0199000${number}-0000-7000-8000-000000000000`;
-const codexHeader = (id: string, extra: object = {}) => ({
-  timestamp: at(0),
-  type: 'session_meta',
-  payload: {
-    id,
-    session_id: id,
-    timestamp: at(0),
-    cwd: 'C:\\work\\alpha',
-    source: 'cli',
-    ...extra,
-  },
-});
 const codexTurn = (turn: string, call: string, total: number) => [
   { timestamp: at(1), type: 'event_msg', payload: { type: 'task_started', turn_id: turn } },
   { timestamp: at(1), type: 'turn_context', payload: { turn_id: turn, model: 'gpt-6-codex' } },

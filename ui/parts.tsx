@@ -13,14 +13,7 @@ import {
   type LucideProps,
 } from 'lucide-react';
 import type { Fact, Status } from './api';
-import {
-  agentName,
-  alertTone,
-  hasAgentIcon,
-  outcomeLabel,
-  statusBadge,
-  statusLabel,
-} from './labels';
+import { agentIcon, agentName, alertTone, outcomeLabel, statusBadge, statusLabel } from './labels';
 import { count } from './format';
 import { useConnection } from './live';
 import { Link, useNavigate } from './router';
@@ -152,7 +145,8 @@ export function OutcomeMark({ outcome }: { outcome: Fact['outcome'] }) {
 
 export function AgentIcon({ agent, large = false }: { agent: string; large?: boolean }) {
   const size = large ? 'size-10 p-2' : 'size-5 p-0.5';
-  if (!hasAgentIcon(agent))
+  const icon = agentIcon(agent);
+  if (!icon)
     return (
       <span
         aria-hidden="true"
@@ -166,7 +160,7 @@ export function AgentIcon({ agent, large = false }: { agent: string; large?: boo
       className={`inline-flex shrink-0 rounded-sm border border-base-content/15 bg-white ${size}`}
       title={agentName(agent)}
     >
-      <img src={`/agents/${agent}.svg`} alt="" className="size-full object-contain" />
+      <img src={icon} alt="" className="size-full object-contain" />
     </span>
   );
 }
@@ -252,7 +246,7 @@ export function Choices<T extends string | number>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="join">
+    <div role="group" aria-label={label} className="join -m-1 max-w-full overflow-x-auto p-1">
       {options.map((option) => (
         <button
           key={option.value}

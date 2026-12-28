@@ -38,6 +38,10 @@ export const settingsSchema = z.object({
       opencode: z.boolean().default(false),
     })
     .prefault({}),
+  // Turned on or off at least once, by WID or by the person. WID turns on only the others.
+  switchedAgents: z.array(z.enum(agentIds)).default([]),
+  // The settings that WID could not read and replaced, until the person has seen the notice.
+  damagedFile: z.string().optional(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 export function defaultDataDir() {
@@ -57,7 +61,8 @@ export async function readOptional(path: string) {
 export async function atomicWrite(path: string, content: string) {
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temp, content, { mode: 0o600 });
+    // Without the flush, a power failure can leave a file full of zeros.
+    await writeFile(temp, content, { mode: 0o600, flush: true });
     await replaceFile(temp, path);
   } finally {
     await rm(temp, { force: true });
@@ -66,8 +71,13 @@ export async function atomicWrite(path: string, content: string) {
 
 const sharingRetryDelaysMs = [25, 75, 200, 400];
 
-async function replaceFile(source: string, target: string) {
+export async function replaceFile(
+  source: string,
+  target: string,
+  check: () => Promise<void> = async () => {},
+) {
   for (let attempt = 0; ; attempt++) {
+    await check();
     try {
       await rename(source, target);
       return;
@@ -86,21 +96,44 @@ async function replaceFile(source: string, target: string) {
   }
 }
 
+const isDamage = (error: unknown) => error instanceof SyntaxError || error instanceof z.ZodError;
+
 export class SettingsStore {
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(readonly directory: string) {}
+  private readonly path: string;
+  constructor(readonly directory: string) {
+    this.path = join(directory, 'settings.json');
+  }
   async read(): Promise<Settings> {
-    const content = await readOptional(join(this.directory, 'settings.json'));
+    const content = await readOptional(this.path);
     return settingsSchema.parse(content ? JSON.parse(content) : {});
+  }
+  async readOrDefaults(): Promise<Settings> {
+    return this.read().catch((error) => {
+      if (!isDamage(error)) throw error;
+      return settingsSchema.parse({});
+    });
+  }
+  // Something outside of WID damaged the file, for example a power failure. It is kept aside, and
+  // WID starts with its usual settings.
+  async replaceDamaged() {
+    try {
+      await this.read();
+      return undefined;
+    } catch (error) {
+      if (!isDamage(error)) throw error;
+    }
+    const damagedFile = `settings.json.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    await rename(this.path, join(this.directory, damagedFile));
+    await this.update((settings) => ({ ...settings, damagedFile }));
+    return damagedFile;
   }
   async update(action: (settings: Settings) => Promise<Settings> | Settings) {
     const next = this.queue.then(async () => {
       await mkdir(this.directory, { recursive: true });
       const settings = settingsSchema.parse(await action(await this.read()));
-      await atomicWrite(
-        join(this.directory, 'settings.json'),
-        JSON.stringify(settings, null, 2) + '\n',
-      );
+      const content = JSON.stringify(settings, null, 2) + '\n';
+      if (content !== (await readOptional(this.path))) await atomicWrite(this.path, content);
       return settings;
     });
     this.queue = next.catch(() => {});

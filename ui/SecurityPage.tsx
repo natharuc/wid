@@ -4,14 +4,14 @@ import type { ExposureOrigin } from '../src/domain/ai-history';
 import { api, type ExposureItem, type Exposures } from './api';
 import { replacementAdvice } from './credential-advice';
 import { count, formatInstant, plural, timeAgo } from './format';
-import { agentName, badgeTone } from './labels';
+import { badgeTone, sourceName } from './labels';
 import { useService } from './live';
 import { taskPath } from './navigation';
 import { AgentIcon, Choices, Empty, Loading, Panel, Problem } from './parts';
 import { PromptChecksPanel } from './PromptChecks';
 import { Link } from './router';
 import { SecurityHeader } from './SecurityHeader';
-import { HistoryConsent, ReadingState } from './UsagePage';
+import { HistoryConsent, ReadingState, readingWait } from './UsagePage';
 import { usePolling, useResource } from './useResource';
 import { useWorkContext } from './WorkContext';
 
@@ -39,7 +39,7 @@ export function SecurityPage() {
   const { timezone } = useService();
   const found = useResource<Exposures>('exposures');
   const { data, reload } = found;
-  usePolling(reload, data?.status.reading ? 2_000 : 60_000);
+  usePolling(reload, readingWait(data?.status));
   return (
     <>
       <SecurityHeader current="exposures" />
@@ -252,7 +252,7 @@ function Review({
                   : `No ${kind === 'credential' ? 'credentials' : 'personal data'} here`
           }
         >
-          {!complete && 'The conversation files are still being read.'}
+          {!complete && 'The conversation files were not all read yet.'}
         </Empty>
       )}
       {visible.length > shown && (
@@ -393,7 +393,7 @@ function ExposureRow({
               {item.conversations.map((conversation) => (
                 <li key={conversation.session} className="space-y-0.5">
                   <p>
-                    {agentName(conversation.agent)}
+                    {sourceName(conversation.agent)}
                     {conversation.project && `, ${conversation.project}`}
                     <span className="text-base-content/70">
                       {' '}

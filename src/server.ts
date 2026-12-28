@@ -29,7 +29,7 @@ import { NetworkRiskFiles } from './infrastructure/network-risk-files.js';
 import { classifyApplication } from './domain/ai-app-catalog.js';
 import { NetworkMcpAccess } from './interface/network-mcp.js';
 import { NetworkBrowserSessions } from './interface/network-browser-sessions.js';
-import { terminalCommand } from './infrastructure/windows-runtime.js';
+import { isInstalledProgram, terminalCommand } from './infrastructure/windows-runtime.js';
 import { verifyWindowsPeerOwner } from './infrastructure/windows-peer-owner.js';
 import { suggestAgentApplications } from './domain/network-agent-scope.js';
 import { AiCallTelemetry } from './application/ai-call-telemetry.js';
@@ -38,7 +38,7 @@ import {
   configureAgentTelemetry,
   configuredAgentTelemetryApplications,
 } from './infrastructure/agent-telemetry-configuration.js';
-import { composition, requireRunning } from './runtime.js';
+import { cliPath, composition, requireRunning } from './runtime.js';
 import { VERSION } from './version.js';
 
 export async function runServer(directory: string) {
@@ -72,15 +72,14 @@ export async function runServer(directory: string) {
   const stopWatchdog = watchEventLoop(directory);
   try {
     await requireRunning(directory);
+    const damagedFile = await settings.replaceDamaged();
+    if (damagedFile) await log.write('settings_replaced', { damagedFile });
     const config = await settings.read();
     const windows = process.platform === 'win32';
-    const defaultInstall =
-      windows &&
+    const standardFolder =
       resolve(directory).toLowerCase() ===
-        resolve(
-          process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'),
-          'wid',
-        ).toLowerCase();
+      resolve(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), 'wid').toLowerCase();
+    const defaultInstall = windows && standardFolder;
     // A folder that the person chose keeps the permissions it has.
     if (defaultInstall)
       await protectDataDirectory(directory).catch((error) =>
@@ -102,48 +101,60 @@ export async function runServer(directory: string) {
     });
     let closing = false;
     let networkSetup: Promise<void> | undefined;
-    let telemetrySetup: Promise<void> | undefined;
-    const configureTelemetry = () => {
-      if (!defaultInstall || closing || telemetrySetup) return;
-      telemetrySetup = (async () => {
-        const localOwnerKey = await networkFiles.getAccessKey();
-        if (!localOwnerKey) return;
-        const installed = await agents.list();
-        const eligible = [];
-        for (const agent of installed) {
-          if (!agent.detected || (agent.id !== 'codex' && agent.id !== 'gemini')) continue;
-          const application = agent.id === 'gemini' ? 'gemini-cli' : agent.id;
-          if ((await network.capturePermission(application)).recording) eligible.push(agent);
-        }
-        const results = await configureAgentTelemetry({
-          agents: eligible,
-          port: config.port,
-          localOwnerKey,
-        });
-        for (const result of results) {
-          if (!result.configured)
-            await log.write('local_call_telemetry_setup_failed', { agent: result.agent });
-        }
-      })()
-        .catch(() => log.write('local_call_telemetry_setup_failed'))
-        .finally(() => {
-          telemetrySetup = undefined;
+    // Reported once, because the setup runs again every minute.
+    let telemetryProblems: string[] = [];
+    const configureTelemetry = async () => {
+      const localOwnerKey = await networkFiles.getAccessKey();
+      if (!localOwnerKey) return;
+      const eligible = [];
+      for (const agent of await agents.list()) {
+        if (!agent.detected || (agent.id !== 'codex' && agent.id !== 'gemini')) continue;
+        const application = agent.id === 'gemini' ? 'gemini-cli' : agent.id;
+        if ((await network.capturePermission(application)).recording) eligible.push(agent);
+      }
+      const results = await configureAgentTelemetry({
+        agents: eligible,
+        port: config.port,
+        localOwnerKey,
+      });
+      const problems = results.filter(({ configured }) => !configured).map(({ agent }) => agent);
+      for (const agent of problems)
+        if (!telemetryProblems.includes(agent))
+          await log.write('local_call_telemetry_setup_failed', { agent });
+      telemetryProblems = problems;
+    };
+    let refreshed = false;
+    const connectAgents = async () => {
+      if (!isInstalledProgram(cliPath)) return;
+      // The first pass goes through every agent that is on, and only its problems are worth a line.
+      const updated = await agents.refresh(refreshed);
+      const connections = updated.filter(({ problem }) => problem || refreshed);
+      refreshed = true;
+      if (standardFolder) connections.push(...(await agents.connectInstalled()));
+      for (const { agent, problem } of connections)
+        await log.write(problem ? 'agent_connection_failed' : 'agent_connected', {
+          agent,
+          problem,
         });
     };
-    let telemetryTimer: NodeJS.Timeout | undefined;
+    let agentSetup: Promise<void> | undefined;
+    // One step after the other, because both can edit the configuration of the same agent.
+    const setUpAgents = () => {
+      if (closing || agentSetup) return;
+      agentSetup = connectAgents()
+        .catch((error) => log.write('agent_connection_failed', diagnosticError(error)))
+        .then(() => (defaultInstall ? configureTelemetry() : undefined))
+        .catch(() => log.write('local_call_telemetry_setup_failed'))
+        .finally(() => {
+          agentSetup = undefined;
+        });
+    };
     const initializeNetwork = () => {
       if (!windows) return Promise.resolve();
       networkSetup ??= networkFiles
         .provisionAccessKey()
         .then(() => {
-          if (!closing) {
-            network.start();
-            configureTelemetry();
-            if (defaultInstall) {
-              telemetryTimer = setInterval(configureTelemetry, 60_000);
-              telemetryTimer.unref();
-            }
-          }
+          if (!closing) network.start();
         })
         .catch((error) => {
           networkSetup = undefined;
@@ -154,7 +165,7 @@ export async function runServer(directory: string) {
     const close = async (reason: string) => {
       if (closing) return;
       closing = true;
-      clearInterval(telemetryTimer);
+      clearInterval(agentTimer);
       clearInterval(backupTimer);
       await log.write('backend_stopping', { reason });
       const drained = new Promise<void>((done, reject) =>
@@ -163,7 +174,7 @@ export async function runServer(directory: string) {
       server.closeIdleConnections();
       await drained;
       await networkSetup?.catch(() => {});
-      await telemetrySetup;
+      await agentSetup;
       await network.close();
       await aiHistory.close();
       await store.close();
@@ -207,7 +218,7 @@ export async function runServer(directory: string) {
       },
       instanceId: instanceId(directory),
       webPath: fileURLToPath(new URL('../web/', import.meta.url)),
-      command: terminalCommand(fileURLToPath(new URL('./cli.js', import.meta.url))),
+      command: terminalCommand(cliPath),
       aiCallTelemetry: windows
         ? {
             telemetry: callTelemetry,
@@ -255,7 +266,11 @@ export async function runServer(directory: string) {
     });
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', terminate);
-    void initializeNetwork().catch(() => log.write('network_setup_unavailable'));
+    const agentTimer = setInterval(setUpAgents, 60_000);
+    agentTimer.unref();
+    void initializeNetwork()
+      .catch(() => log.write('network_setup_unavailable'))
+      .finally(setUpAgents);
     void backUp();
     aiHistory.start();
     const backupTimer = setInterval(backUp, 2 * 60 * 60 * 1000);

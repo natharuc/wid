@@ -1,3 +1,4 @@
+import type { HistoryAgent } from '../src/domain/ai-history';
 import type { StructuredWork, WorkEpisode, WorkEvidence } from '../src/domain/work-evidence';
 import type { DigestFact } from '../src/domain/work-digest';
 import type { Status, WorkEvent } from '../src/domain/work';
@@ -92,6 +93,11 @@ const agentNames: Record<string, string> = {
   cursor: 'Cursor',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
+  vscode: 'GitHub Copilot in VS Code',
 };
 export const agentName = (agent: string) => agentNames[agent] ?? agent;
-export const hasAgentIcon = (agent: string) => agent in agentNames;
+// GitHub Copilot keeps the conversations of its CLI and of VS Code in different files.
+export const sourceName = (agent: HistoryAgent) =>
+  agent === 'copilot' ? 'GitHub Copilot CLI' : agentName(agent);
+export const agentIcon = (agent: string) =>
+  agent in agentNames ? `/agents/${agent === 'vscode' ? 'copilot' : agent}.svg` : undefined;

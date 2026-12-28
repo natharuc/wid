@@ -1,4 +1,6 @@
+import type { UnrecordedConversations } from '../src/application/conversation-reports';
 import type { TaskListItem, WorkService } from '../src/application/work-service';
+import type { HistoryAgent } from '../src/domain/ai-history';
 import type { ConversationUsage, Exposure, UsageReport } from '../src/domain/ai-history-report';
 import type { ContextSummary } from '../src/domain/context';
 import type { ContentProtectionMode, PromptProtectionAgent } from '../src/domain/content-alert';
@@ -19,12 +21,23 @@ export interface ServiceStatus {
   timezone: string;
   today: string;
   recovery: JournalRecovery | null;
+  // The name under which WID keeps settings that it could not read.
+  damagedSettings: string | null;
 }
 export type Digest = ReturnType<typeof summarizeDigest>;
 export type DigestItem = Digest['items'][number];
 export type Fact = DigestItem['facts'][number];
-export type Overview = Omit<Reply<'overview'>, 'digests'> & { digests: Digest[] };
-export type DayReport = Omit<Reply<'day'>, 'digest'> & { digest: Digest };
+export type HistoryState = UnrecordedConversations['state'];
+export type Overview = Omit<Reply<'overview'>, 'digests'> & {
+  digests: Digest[];
+  // How many conversations of each day have no record. Null with a context, because they belong to
+  // none.
+  withoutRecord: { state: HistoryState; days: Record<string, number> } | null;
+};
+export type DayReport = Omit<Reply<'day'>, 'digest'> & {
+  digest: Digest;
+  withoutRecord: { state: HistoryState; conversations: ConversationUsage[] } | null;
+};
 export type MonthReport = Omit<ReturnType<typeof monthReport>, 'tasks'> & {
   tasks: number;
   highlights: Record<string, string[]>;
@@ -43,6 +56,7 @@ export interface Agent {
   description: string;
   detected: boolean;
   enabled: boolean;
+  problem: string | null;
   rules: string;
   hook: string | null;
   configPath: string;
@@ -50,6 +64,8 @@ export interface Agent {
 }
 export type Usage = Omit<UsageReport, 'conversations'> & {
   status: AiHistoryStatus;
+  // The agents used in the earlier period, when that period is known.
+  previousAgents: HistoryAgent[];
   conversations: (ConversationUsage & { tasks: TaskLink[] })[];
 };
 export type ExposureItem = Omit<Exposure, 'conversations'> & {

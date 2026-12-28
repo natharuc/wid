@@ -1,5 +1,9 @@
 import { z } from 'zod';
+import type { ConversationReports } from '../application/conversation-reports.js';
 import type { TaskListItem, WorkService } from '../application/work-service.js';
+import { historyAgentNames, type HistoryAgent, type UsageAmounts } from '../domain/ai-history.js';
+import type { ConversationUsage, MeasuredUsage, NamedUsage } from '../domain/ai-history-report.js';
+import { anySaves, rankUsage, savesAmount } from '../domain/usage-measures.js';
 import type { WorkDigest } from '../domain/work-digest.js';
 import { eventDay } from '../domain/work-digest.js';
 import {
@@ -50,6 +54,7 @@ export const taskEventsSchema = z.object({
   events: pageSize(20, 100),
   before: z.coerce.number().int().min(0).optional(),
 });
+export const usageQuerySchema = z.object({ days: pageSize(7, 366) });
 
 // The newest events of a task. `before` continues from the oldest event already seen.
 export function recentEvents(events: WorkEvent[], input: z.infer<typeof taskEventsSchema>) {
@@ -72,6 +77,9 @@ export function summarizeDigest(digest: WorkDigest) {
   };
 }
 
+export const countByDay = (conversations: ReadonlyMap<string, readonly unknown[]>) =>
+  Object.fromEntries([...conversations].map(([day, items]) => [day, items.length]));
+
 export interface WorkGateway {
   create(input: unknown, source: Source): Promise<unknown>;
   record(input: unknown, source: Source): Promise<unknown>;
@@ -81,6 +89,7 @@ export interface WorkGateway {
   day(day: string, context?: string): Promise<unknown>;
   month(month: string, context?: string): Promise<unknown>;
   contexts(): Promise<unknown>;
+  usage(input: z.input<typeof usageQuerySchema>): Promise<unknown>;
 }
 
 const optional = <T extends object>(value: T) =>
@@ -143,8 +152,67 @@ const receipt = ({ task, event }: CommandResult) => ({
   },
 });
 
+// Token counts that are unknown are left out, so nobody reads them as zero.
+const usageLine = (usage: MeasuredUsage, known: (amount: keyof UsageAmounts) => boolean) => ({
+  conversations: usage.conversations,
+  prompts: usage.prompts,
+  responses: usage.responses,
+  toolCalls: usage.tools,
+  ...(known('input') ? { tokensRead: usage.input } : {}),
+  ...(known('cached') ? { tokensFromCache: usage.cached } : {}),
+  ...(known('output') ? { tokensWritten: usage.output } : {}),
+});
+const savedBy = (agents: readonly HistoryAgent[]) => (amount: keyof UsageAmounts) =>
+  anySaves(agents, amount);
+const usageDaysWithoutRecord = 14;
+const listedNames = 10;
+const usageNames = (items: readonly NamedUsage[], unnamed: string) => ({
+  total: items.length,
+  top: rankUsage(items)
+    .items.slice(0, listedNames)
+    .map((item) => ({ name: item.name || unnamed, ...usageLine(item, savedBy(item.agents)) })),
+});
+const listedConversations = 20;
+const conversationLine = (item: ConversationUsage) => ({
+  id: item.session,
+  agent: historyAgentNames[item.agent],
+  ...optional({ projects: item.projects }),
+  prompts: item.prompts,
+  toolCalls: item.tools,
+  firstAt: item.firstAt,
+  lastAt: item.lastAt,
+});
+const notRead = 'WID does not read the conversation files of the agents now.';
+const readingFailed =
+  'The last reading of the conversation files failed. WID tries again by itself.';
+const missingConversations = {
+  off: '',
+  complete: '',
+  reading: 'The conversation files are still being read, so conversations can be missing.',
+  failed: 'The last reading of the conversation files failed, so conversations can be missing.',
+};
+
 // Reports for language models: complete facts, no repetition and a bounded size.
-export function agentGateway(work: WorkService, timezone: () => Promise<string>): WorkGateway {
+export function agentGateway(
+  work: WorkService,
+  timezone: () => Promise<string>,
+  conversations?: ConversationReports,
+): WorkGateway {
+  // A conversation without a record belongs to no context.
+  const withoutRecord = async (day: string, context?: string) => {
+    if (context) return {};
+    const { state, days } = (await conversations?.withoutRecord([day])) ?? { state: 'off' };
+    const found = days?.get(day);
+    return {
+      conversationsWithoutRecord: found
+        ? {
+            total: found.length,
+            conversations: found.slice(0, listedConversations).map(conversationLine),
+            ...optional({ note: missingConversations[state] }),
+          }
+        : { note: `Unknown. ${state === 'off' ? notRead : readingFailed}` },
+    };
+  };
   return {
     create: async (input, source) => receipt(await work.create(input, source)),
     record: async (input, source) => receipt(await work.record(input, source)),
@@ -226,6 +294,65 @@ export function agentGateway(work: WorkService, timezone: () => Promise<string>)
               ...optional({ episode: fact.episode }),
             })) ?? [],
         })),
+        ...(await withoutRecord(day, context)),
+      };
+    },
+    async usage(input) {
+      const { days } = usageQuerySchema.parse(input);
+      const report = await conversations?.usage(days);
+      const unrecorded =
+        report &&
+        (await conversations?.withoutRecord(
+          report.days.slice(-usageDaysWithoutRecord).map(({ day }) => day),
+        ));
+      if (!unrecorded || unrecorded.state === 'off')
+        return {
+          reading: 'off',
+          note: `${notRead} Only the person can turn this on, in the WID dashboard under AI usage.`,
+        };
+      // Without a reading that ended, no use in the store does not mean that there was none.
+      if (!unrecorded.days && !report.agents.length)
+        return { reading: 'failed', note: `Unknown. ${readingFailed}` };
+      const used = report.agents.map(({ agent }) => agent);
+      const compared = [...used, ...report.previousAgents];
+      const partial = report.agents.filter(({ agent }) => !savesAmount(agent, 'input'));
+      return {
+        reading: 'on',
+        firstDay: report.firstDay,
+        lastDay: report.lastDay,
+        timezone: report.timezone,
+        totals: usageLine(report.totals, savedBy(used)),
+        ...(report.previous && {
+          previous: usageLine(report.previous, (amount) =>
+            compared.every((agent) => savesAmount(agent, amount)),
+          ),
+        }),
+        agents: rankUsage(report.agents).items.map(({ agent, label, lastAt, ...usage }) => ({
+          agent: label,
+          ...usageLine(usage, savedBy([agent])),
+          lastAt,
+        })),
+        models: usageNames(report.models, 'Unknown model'),
+        projects: usageNames(report.projects, 'No project'),
+        ...(unrecorded.days && { conversationsWithoutRecord: countByDay(unrecorded.days) }),
+        coverage: [
+          'Counted from the files that the agents keep on this computer. Agents delete old files, so earlier use can be missing.',
+          unrecorded.state === 'reading'
+            ? 'The files are still being read, so these numbers can be too low.'
+            : '',
+          unrecorded.state === 'failed'
+            ? 'The last reading failed, so the newest use can be missing.'
+            : '',
+          report.previous ? '' : 'The use of the previous period is unknown.',
+          partial.length
+            ? `Token counts are incomplete for ${partial.map(({ label }) => label).join(' and ')}. A missing amount is unknown, not zero.`
+            : '',
+          unrecorded.days
+            ? 'A conversation without a record only means that the journal does not name it.'
+            : 'Which conversations have no record is unknown.',
+        ]
+          .filter(Boolean)
+          .join(' '),
       };
     },
     async month(month, context) {

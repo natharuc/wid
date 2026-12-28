@@ -18,7 +18,13 @@ import {
   type NetworkMcpGateway,
   type NetworkMcpKind,
 } from './network-mcp.js';
-import { searchQuerySchema, taskEventsSchema, taskQuerySchema, type WorkGateway } from './views.js';
+import {
+  searchQuerySchema,
+  taskEventsSchema,
+  taskQuerySchema,
+  usageQuerySchema,
+  type WorkGateway,
+} from './views.js';
 
 const identity = { sessionId: sourceSchema.shape.sessionId, chatUrl: sourceSchema.shape.chatUrl };
 const estimateSchema = z.object({
@@ -138,7 +144,7 @@ export function makeMcp(
     'wid_report_day',
     {
       description:
-        'What was recorded on a local day, by task, with human time (measured and estimated) apart from agent and waiting time. Unknown coverage is not zero work.',
+        'What was recorded on a local day, by task, with human time (measured and estimated) apart from agent and waiting time. Unknown coverage is not zero work. conversationsWithoutRecord has the AI conversations of that day that the journal does not name. Record them only when the user asks, with their ID as sessionId.',
       inputSchema: { day: daySchema, context: contextSchema.optional() },
       ...reading,
     },
@@ -153,6 +159,16 @@ export function makeMcp(
       ...reading,
     },
     (input) => result(() => gateway.month(input.month, input.context)),
+  );
+  server.registerTool(
+    'wid_report_usage',
+    {
+      description:
+        'AI use on this computer in the last days, from the conversation files: totals, agents, models, projects, and conversations without a record per day. Only the person can turn this on, in the dashboard.',
+      inputSchema: usageQuerySchema.shape,
+      ...reading,
+    },
+    (input) => result(() => gateway.usage(input)),
   );
   server.registerTool(
     'wid_list_contexts',

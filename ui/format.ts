@@ -1,4 +1,6 @@
+import type { ConversationUsage } from '../src/domain/ai-history-report';
 import { shiftDay } from '../src/domain/time';
+import { savesAmount } from '../src/domain/usage-measures';
 
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 const dayFormat = (options: Intl.DateTimeFormatOptions) => {
@@ -65,3 +67,11 @@ export const compact = (value: number) =>
 export const inSentence = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 export const plural = (value: number, one: string, many = `${one}s`) =>
   `${count(value)} ${value === 1 ? one : many}`;
+
+// An agent that does not save its tokens has no number here, and never a zero.
+export const conversationAmounts = (item: ConversationUsage) =>
+  [
+    plural(item.prompts, 'prompt'),
+    plural(item.responses, 'response'),
+    ...(savesAmount(item.agent, 'output') ? [`${compact(item.output)} tokens written`] : []),
+  ].join(', ');

@@ -232,10 +232,28 @@ function withoutPage(search: string) {
   return text ? `?${text}` : '';
 }
 
+function RecoveryNotice({ children }: { children: ReactNode }) {
+  const { refresh } = useLive();
+  return (
+    <div role="alert" className={`alert ${alertTone.warning}`}>
+      <TriangleAlert size={18} aria-hidden="true" />
+      <span>{children}</span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={() => void api('recovery', { method: 'DELETE' }).then(refresh, () => {})}
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 function Notices() {
-  const { status, connection, updated, refresh } = useLive();
-  const recovery = status?.recovery;
-  if (!updated && !recovery && (connection !== 'offline' || !status)) return null;
+  const { status, connection, updated } = useLive();
+  const { recovery, damagedSettings } = status ?? {};
+  if (!updated && !recovery && !damagedSettings && (connection !== 'offline' || !status))
+    return null;
   return (
     <div className="mx-auto w-full max-w-screen-2xl space-y-2 px-4 pt-4 sm:px-6">
       {connection === 'offline' && status && (
@@ -254,22 +272,18 @@ function Notices() {
         </div>
       )}
       {recovery && (
-        <div role="alert" className={`alert ${alertTone.warning}`}>
-          <TriangleAlert size={18} aria-hidden="true" />
-          <span>
-            The journal file was damaged or missing, and WID restored the copy{' '}
-            {recovery.restoredFrom} on {formatInstant(recovery.at, status.timezone)}. Records made
-            after that copy are missing.
-            {recovery.damagedFile && ` The earlier file is kept as ${recovery.damagedFile}.`}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void api('recovery', { method: 'DELETE' }).then(refresh, () => {})}
-          >
-            Dismiss
-          </button>
-        </div>
+        <RecoveryNotice>
+          The journal file was damaged or missing, and WID restored the copy {recovery.restoredFrom}{' '}
+          on {formatInstant(recovery.at, status!.timezone)}. Records made after that copy are
+          missing.
+          {recovery.damagedFile && ` The earlier file is kept as ${recovery.damagedFile}.`}
+        </RecoveryNotice>
+      )}
+      {damagedSettings && (
+        <RecoveryNotice>
+          The settings file was damaged, and WID started with the default settings. Check Agents,
+          Security and Settings. The earlier file is kept as {damagedSettings}.
+        </RecoveryNotice>
       )}
     </div>
   );

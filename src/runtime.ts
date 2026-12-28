@@ -22,7 +22,9 @@ export function composition(directory: string) {
   return { settings, agents: new AgentManager(settings, cliPath) };
 }
 export async function serviceUrl(directory: string) {
-  return `http://127.0.0.1:${(await new SettingsStore(directory).read()).port}`;
+  // The server replaces damaged settings when it starts.
+  const { port } = await new SettingsStore(directory).readOrDefaults();
+  return `http://127.0.0.1:${port}`;
 }
 
 // Another program can listen on the port while WID is stopped. The answer proves that the service

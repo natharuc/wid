@@ -1,12 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { credentialMatches, type SensitiveMatch } from './local-protection.js';
 
-export const historyAgents = ['codex', 'claude', 'copilot', 'opencode'] as const;
+export const historyAgents = ['codex', 'claude', 'copilot', 'vscode', 'opencode'] as const;
 export type HistoryAgent = (typeof historyAgents)[number];
 export const historyAgentNames: Record<HistoryAgent, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
   copilot: 'GitHub Copilot CLI',
+  vscode: 'GitHub Copilot in VS Code',
   opencode: 'OpenCode',
 };
 
@@ -83,7 +84,16 @@ export interface HistorySink {
   count(at: number, state: ConversationState, amounts: Partial<UsageAmounts>): void;
   // False when the same response is already known, for example from a resumed conversation.
   first(id: string): boolean;
-  inspect(origin: ExposureOrigin, at: number, state: ConversationState, value: unknown): void;
+  // A record that repeats its own texts passes the values it already gave, so each counts once.
+  inspect(
+    origin: ExposureOrigin,
+    at: number,
+    state: ConversationState,
+    value: unknown,
+    given?: Set<string>,
+  ): void;
+  // The conversation recorded something on a WID task.
+  link(at: number, task: string): void;
 }
 
 // Slots of 15 minutes fit every time zone, so days stay right when the setting changes.
@@ -206,17 +216,31 @@ export interface ExposedValue {
   fingerprint: string;
 }
 
-export function exposedValues(text: string, key: Buffer, now: number): ExposedValue[] {
+// `given` holds the values that were already found. It stays in memory and is never stored.
+export function exposedValues(
+  text: string,
+  key: Buffer,
+  now: number,
+  given?: Set<string>,
+): ExposedValue[] {
   const values: ExposedValue[] = [];
+  const repeated = (ruleId: string, value: string) => {
+    const name = `${ruleId}:${value}`;
+    const known = given?.has(name) ?? false;
+    given?.add(name);
+    return known;
+  };
   for (const match of credentialMatches(text)) {
     if (match.personal) {
-      values.push({ ruleId: match.ruleId, fingerprint: '' });
+      if (!repeated(match.ruleId, match.value))
+        values.push({ ruleId: match.ruleId, fingerprint: '' });
       continue;
     }
     // Text copied from source code can end in an escape such as \n.
     const secret = secretOf(match).replace(/(?:\\[nrt"'])+.*$/, '');
     if (harmless(match, secret, text) || expired(match, text, now)) continue;
     if (match.ruleId === 'authorization-bearer-v1' && secret.startsWith('eyJ')) continue;
+    if (repeated(match.ruleId, secret)) continue;
     values.push({
       ruleId: match.ruleId,
       fingerprint: createHmac('sha256', key).update(secret).digest('hex').slice(0, 20),

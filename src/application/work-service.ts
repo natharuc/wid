@@ -192,8 +192,17 @@ export class WorkService {
     if (!event) throw new WorkError('Record not found.', 404);
     return event;
   }
-  async sessionTasks(sessionIds: readonly string[]) {
-    const pairs = await this.store.sessionTasks([...new Set(sessionIds)]);
+  // The tasks of each conversation. `linked` adds those that its own file names.
+  async sessionTasks(
+    sessionIds: readonly string[],
+    linked: ReadonlyMap<string, readonly string[]> = new Map(),
+  ) {
+    const pairs = [
+      ...(await this.store.sessionTasks([...new Set(sessionIds)])),
+      ...[...linked].flatMap(([sessionId, taskIds]) =>
+        taskIds.map((taskId) => ({ sessionId, taskId })),
+      ),
+    ];
     const tasks = new Map(
       (await this.store.tasksById([...new Set(pairs.map(({ taskId }) => taskId))])).map(
         ({ id, title }) => [id, { id, title }],
@@ -202,7 +211,8 @@ export class WorkService {
     const found = new Map<string, { id: string; title: string }[]>();
     for (const { sessionId, taskId } of pairs) {
       const task = tasks.get(taskId);
-      if (task) found.set(sessionId, [...(found.get(sessionId) ?? []), task]);
+      const known = found.get(sessionId) ?? [];
+      if (task && !known.includes(task)) found.set(sessionId, [...known, task]);
     }
     return found;
   }

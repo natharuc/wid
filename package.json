@@ -1,7 +1,21 @@
 {
-  "name": "@natharuc/wid",
-  "version": "0.12.0",
-  "description": "What I did? Local work journal and MCP server for coding agents.",
+  "name": "wid-diary",
+  "version": "0.13.0",
+  "description": "A journal of your work with AI agents and the AI use of your whole computer, in one place. MCP server and local dashboard.",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "ai-usage",
+    "journal",
+    "work-log",
+    "claude-code",
+    "codex",
+    "cursor",
+    "gemini-cli",
+    "github-copilot",
+    "opencode"
+  ],
   "type": "module",
   "bin": {
     "wid": "bin/wid.mjs"
@@ -25,22 +39,21 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "start": "node bin/wid.mjs start",
-    "prepare": "npm run build"
+    "prepack": "npm run build"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/natharuc/wid.git"
+    "url": "git+https://github.com/natharuc/wid.git"
   },
+  "homepage": "https://natharuc.github.io/wid/",
+  "bugs": "https://github.com/natharuc/wid/issues",
   "license": "MIT",
   "dependencies": {
     "@electric-sql/pglite": "^0.6.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.1.0",
     "jsonc-parser": "^3.3.1",
-    "lucide-react": "^1.80.0",
     "pg": "^8.23.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
     "smol-toml": "^1.4.2",
     "zod": "^4.6.7"
   },
@@ -53,7 +66,10 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.7.0",
     "daisyui": "^5.8.2",
+    "lucide-react": "^1.80.0",
     "prettier": "^3.10.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",

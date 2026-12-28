@@ -117,6 +117,18 @@ function isolatedRecoveryArgs(directory: string) {
   return ['--input-type=module', '-e', entryPoint, '--', directory];
 }
 
+// The backend updates the entries of WID in the agents that are on, so it gets a home of its own.
+function isolatedEnvironment(directory: string) {
+  const home = join(directory, 'home');
+  return {
+    ...getDefaultEnvironment(),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+  };
+}
+
 async function connect(
   directory: string,
   args = [join(build, 'cli.js'), 'mcp', '--agent', 'codex', '--data-dir', directory],
@@ -125,7 +137,7 @@ async function connect(
   const transport = new StdioClientTransport({
     command: process.execPath,
     args,
-    env: getDefaultEnvironment(),
+    env: isolatedEnvironment(directory),
     stderr: 'pipe',
   });
   let errors = '';
