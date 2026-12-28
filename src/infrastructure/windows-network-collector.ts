@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { z } from 'zod';
 import {
   networkCollectionSchema,
   networkConsentSchema,
@@ -173,7 +174,7 @@ function Confirm-ScopedProcessOwners($owners) {
       if ($null -eq $original -or $candidate.CreationDate -ne $original.CreationDate -or $candidate.Name -ne $original.Name) {
         continue
       }
-      if (Test-CurrentOwner $candidate) { $confirmed[$processId] = $entry.application }
+      if (Test-CurrentOwner $candidate) { $confirmed[$processId] = $entry }
     }
   }
   return $confirmed
@@ -181,15 +182,19 @@ function Confirm-ScopedProcessOwners($owners) {
 
 function ConvertTo-SocketObservations($protocol, $endpoints, $owners) {
   foreach ($endpoint in $endpoints) {
-    $application = $owners[[uint32]$endpoint.OwningProcess]
-    if ($null -eq $application) { continue }
+    $owner = $owners[[uint32]$endpoint.OwningProcess]
+    if ($null -eq $owner) { continue }
     $row = @{
-      application = $application
+      application = $owner.application
       protocol = $protocol
       localAddress = [string]$endpoint.LocalAddress
       localPort = [int]$endpoint.LocalPort
       remoteAddress = $null
       remotePort = $null
+      secondsAfterStart = $null
+    }
+    if ($endpoint.CreationTime) {
+      $row.secondsAfterStart = [long]($endpoint.CreationTime.ToUniversalTime() - $owner.process.CreationDate.ToUniversalTime()).TotalSeconds
     }
     if ($protocol -eq 'tcp') {
       $row.remoteAddress = [string]$endpoint.RemoteAddress
@@ -233,6 +238,28 @@ try {
   if ($_.CategoryInfo.Category -eq 'PermissionDenied' -or $_.Exception -is [UnauthorizedAccessException]) { exit 3 }
   exit 1
 }`;
+}
+
+const collected = z.looseObject({
+  rows: z.array(z.looseObject({ secondsAfterStart: z.number().nullable() })),
+  attributionSkipped: z.number(),
+});
+// Windows gives the time of a connection in whole seconds, and the clock can be set back a little.
+const clockTolerance = 5;
+
+// Windows gives the number of an ended program to a new one. A connection of the ended program
+// can stay open in another process under that number, so a connection older than its program is
+// not its own.
+export function ownConnections(output: unknown) {
+  const { rows, attributionSkipped, ...rest } = collected.parse(output);
+  const own = rows.flatMap(({ secondsAfterStart, ...row }) =>
+    secondsAfterStart !== null && secondsAfterStart < -clockTolerance ? [] : [row],
+  );
+  return networkCollectionSchema.parse({
+    ...rest,
+    rows: own,
+    attributionSkipped: attributionSkipped + rows.length - own.length,
+  });
 }
 
 export class WindowsNetworkCollector {
@@ -309,7 +336,7 @@ export class WindowsNetworkCollector {
       throw new Error('Windows could not provide network snapshot metadata.', { cause: error });
     }
     try {
-      const snapshot = networkCollectionSchema.parse(JSON.parse(stdout));
+      const snapshot = ownConnections(JSON.parse(stdout));
       if (snapshot.rows.some((row) => !names.includes(row.application))) {
         throw new Error('Snapshot included an application outside its scope.');
       }

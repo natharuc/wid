@@ -21,7 +21,7 @@ A successful kernel provider test exits zero. A denied or unobserved kernel prov
 
 The interactive user belonged to Performance Log Users and did not run with administrator privileges. The control source delivered one event under the PID filter, with no ignored or lost events. The kernel network provider returned `0x80070005` (`ERROR_ACCESS_DENIED`) at enablement. The installed provider metadata declares IPv4 and IPv6 event IDs for TCP and UDP. This run did not verify kernel payload schemas, attributable bytes, or remote UDP destinations. No WID trace session remained active after the run.
 
-This result supports the low-privilege socket snapshot source on this configuration. A live ETW collector needs a separate consented privilege model, a confirmed process attribution strategy, and a controlled payload compatibility test. Keep the existing WID server and scheduler task at limited privilege.
+This result supports the low-privilege socket snapshot source on this configuration. A live ETW collector needs a separate consented privilege model, a confirmed process attribution strategy, and a controlled payload compatibility test. Windows reuses process IDs and events can arrive late, so the strategy must match each event with the process that had the ID when the event occurred. Keep the existing WID server and scheduler task at limited privilege.
 
 - [Microsoft documentation for ETW session permissions](https://learn.microsoft.com/en-us/windows/win32/etw/controlling-event-tracing-sessions)
 - [Microsoft documentation for EnableTraceEx2 filtering and limits](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-enabletraceex2)

@@ -13,7 +13,7 @@ internal static class WindowsNetwork
     private const int AdapterLimit = 16;
     private const string ProcessColumns = "SELECT Name,ProcessId,CreationDate FROM Win32_Process WHERE ";
     private const string TcpColumns = "SELECT LocalAddress,LocalPort,RemoteAddress,RemotePort,OwningProcess,CreationTime FROM MSFT_NetTCPConnection WHERE State=5 AND ";
-    private const string UdpColumns = "SELECT LocalAddress,LocalPort,OwningProcess FROM MSFT_NetUDPEndpoint WHERE ";
+    private const string UdpColumns = "SELECT LocalAddress,LocalPort,OwningProcess,CreationTime FROM MSFT_NetUDPEndpoint WHERE ";
 
     internal sealed class Request
     {
@@ -107,10 +107,19 @@ internal static class WindowsNetwork
                 localAddress = WindowsManagement.Text(socket, "LocalAddress"),
                 localPort = WindowsManagement.Number(socket, "LocalPort"),
                 remoteAddress = tcp ? WindowsManagement.Text(socket, "RemoteAddress") : null,
-                remotePort = tcp ? (uint?)WindowsManagement.Number(socket, "RemotePort") : null
+                remotePort = tcp ? (uint?)WindowsManagement.Number(socket, "RemotePort") : null,
+                secondsAfterStart = SecondsAfterStart(socket, owner)
             }));
             if (sockets.Count > SocketLimit) break;
         }
+    }
+
+    private static long? SecondsAfterStart(ManagementObject socket, Owner owner)
+    {
+        string created = WindowsManagement.Text(socket, "CreationTime");
+        if (created == null) return null;
+        return (long)(ManagementDateTimeConverter.ToDateTime(created) -
+            ManagementDateTimeConverter.ToDateTime(owner.Birth)).TotalSeconds;
     }
 
     private static HashSet<uint> ConfirmOwners(Dictionary<uint, Owner> owners, int session, string sid)

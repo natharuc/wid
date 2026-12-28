@@ -6,7 +6,10 @@ import { copyFile, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join, resolve, win32 } from 'node:path';
 import { promisify } from 'node:util';
-import { WindowsNetworkCollector } from '../src/infrastructure/windows-network-collector.js';
+import {
+  ownConnections,
+  WindowsNetworkCollector,
+} from '../src/infrastructure/windows-network-collector.js';
 import { NetworkFiles } from '../src/infrastructure/network-files.js';
 
 const windows = process.platform === 'win32';
@@ -84,6 +87,31 @@ test(
     }
   },
 );
+
+test('a connection from before its program belongs to an earlier program with the same number', () => {
+  const connection = (localPort: number, secondsAfterStart: number | null) => ({
+    application: 'codex',
+    protocol: 'tcp',
+    localAddress: '127.0.0.1',
+    localPort,
+    remoteAddress: '127.0.0.1',
+    remotePort: 443,
+    secondsAfterStart,
+  });
+  const snapshot = ownConnections({
+    observedAt: '2026-12-28T12:00:00.000Z',
+    // Windows leaves out the part of a second, so a connection made at once can look a bit older.
+    rows: [connection(1, 90), connection(2, -1), connection(3, -3_600), connection(4, null)],
+    truncated: false,
+    attributionSkipped: 2,
+  });
+  assert.deepEqual(
+    snapshot.rows.map(({ localPort }) => localPort),
+    [1, 2, 4],
+  );
+  assert.equal(snapshot.attributionSkipped, 3);
+  assert.ok(!('secondsAfterStart' in snapshot.rows[0]));
+});
 
 test(
   'a Windows machine-only snapshot skips socket enumeration and exposes sanitized adapter counters',
