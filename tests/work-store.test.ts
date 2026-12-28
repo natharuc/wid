@@ -17,6 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Journal } from '../src/application/ports.js';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { migrate, openDatabase } from '../src/infrastructure/database.js';
 import {
@@ -240,6 +241,26 @@ for (const [engine, open] of Object.entries(engines)) {
       identity,
     );
     assert.equal(await store.revision(), 3);
+    // A repeated command gets its first answer, also when it had one link twice.
+    const link = (label: string) => ({ label, url: `https://example.com/${label[0]}` });
+    const linked = {
+      title: 'Linked',
+      references: [link('a1'), link('a2'), link('b')],
+      idempotencyKey: 'linked',
+    };
+    const first = await work.create(linked, identity);
+    const added = await work.record(
+      {
+        taskId: first.task.id,
+        kind: 'references_added',
+        note: 'Added a link.',
+        references: [link('a3'), link('c')],
+        idempotencyKey: 'link',
+      },
+      identity,
+    );
+    assert.deepEqual(added.task.references, [...linked.references, link('c')]);
+    assert.deepEqual(await work.create(linked, identity), first);
   });
 
   test(`${engine}: credentials never enter the journal`, async (t) => {
@@ -385,6 +406,46 @@ test('a migration that cannot remove its temporary copy still counts', async (t)
   await rm(join(directory, 'postgres'));
   await (await openJournal(directory, log, '')).close();
   assert.match(await readFile(join(directory, 'postgres'), 'utf8'), /journal\.sqlite/);
+});
+
+test('what agents wrote while the first copy failed comes along with the next one', async (t) => {
+  const directory = await temporary(t);
+  const database = await openDatabase(join(directory, 'postgres'));
+  await writeVersion1Postgres(database);
+  await database.close();
+  const log = new RuntimeLog(directory);
+  const { rename: move } = promises;
+  // Another program holds the new file, so WID continues with the earlier database.
+  promises.rename = async (from, to) => {
+    if (String(to).endsWith('journal.sqlite'))
+      throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' });
+    return move(from, to);
+  };
+  syncBuiltinESMExports();
+  const send = async (store: Journal, text: string) =>
+    (await new TaskMessages(store).send({ taskId: 1, text, idempotencyKey: text }, identity)).sent;
+  try {
+    const store = await openJournal(directory, log, '');
+    assert.ok(store instanceof SqlWorkStore);
+    for (const text of ['One', 'Two', 'Three']) await send(store, text);
+    await store.close();
+  } finally {
+    promises.rename = move;
+    syncBuiltinESMExports();
+  }
+  const store = await openJournal(directory, log, '');
+  assert.ok(store instanceof SqliteWorkStore);
+  assert.equal((await store.tasks()).length, version1.tasks.length);
+  assert.deepEqual(
+    (await store.messages({ after: 1 })).map(({ id, text }) => [id, text]),
+    [
+      [2, 'Two'],
+      [3, 'Three'],
+    ],
+  );
+  assert.equal((await send(store, 'Two')).id, 2);
+  assert.equal((await send(store, 'Four')).id, 4);
+  await store.close();
 });
 
 test('an unreadable earlier journal is reported instead of replaced by an empty one', async (t) => {

@@ -41,6 +41,8 @@ async function readPrevious() {
       tasks: await store.tasks(),
       events: await store.events(),
       commands: await store.commands(),
+      // Agents wrote these while an earlier copy had failed.
+      messages: await store.storedMessages(),
     };
   } finally {
     await database.close();
@@ -57,11 +59,13 @@ stored.verify();
 const matches =
   digest(await stored.tasks()) === digest(previous.tasks) &&
   digest(await stored.events(), true) === digest(previous.events, true) &&
-  digest(await stored.commands()) === digest(previous.commands);
+  digest(await stored.commands()) === digest(previous.commands) &&
+  digest(await stored.storedMessages(), true) === digest(previous.messages, true);
 await stored.close();
 if (!matches) throw new Error('The migrated journal does not match its source.');
 parentPort!.postMessage({
   tasks: previous.tasks.length,
   events: previous.events.length,
   commands: previous.commands.length,
+  messages: previous.messages.length,
 });

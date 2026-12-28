@@ -104,8 +104,13 @@ INSERT INTO commands(source,key,fingerprint,event_id,status,context,reference_co
     COALESCE(c.task->>'$.context','${DEFAULT_CONTEXT}'),json_array_length(c.task,'$.references')
   FROM earlier_commands c JOIN earlier_events e ON e.id=c.event_id;
 `;
-const sameCounts = ['tasks', 'events', 'commands']
-  .map((name) => `(SELECT COUNT(*) FROM ${name})=(SELECT COUNT(*) FROM earlier_${name})`)
+const sameCounts = [
+  ['COUNT(*)', 'tasks'],
+  ['COUNT(*)', 'events'],
+  ['COUNT(corrects_event_id)', 'events'],
+  ['COUNT(*)', 'commands'],
+]
+  .map(([count, name]) => `(SELECT ${count} FROM ${name})=(SELECT ${count} FROM earlier_${name})`)
   .join(' AND ');
 const dropVersion1 = `
 DROP TABLE earlier_commands;

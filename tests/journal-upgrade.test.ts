@@ -99,6 +99,11 @@ async function matchesVersion1(store: Journal) {
   assert.equal((await work.detail(guid, timezone)).totals.humanMinutes, 30);
   assert.equal((await work.event(version1.events[3].id)).id, 4);
   assert.deepEqual((await store.tasksById([guid, 1, 2])).map(({ id }) => id).sort(), [1, 2]);
+  for (const text of [guid, guid.toUpperCase(), '#1'])
+    assert.deepEqual(
+      (await store.tasks({ text })).map(({ id }) => id),
+      [1],
+    );
   const bySession = await store.sessionTasks(['claude-session']);
   assert.deepEqual(bySession.map(({ taskId }) => taskId).sort(), [1, 2]);
 
@@ -205,13 +210,24 @@ test('a copy from before 0.14 replaces a damaged journal without giving a number
   );
   assert.deepEqual([task.id, event.id], [1003, 10_009]);
   const message = { taskId: 1, source: { agent: 'codex' }, sentAt: event.recordedAt, text: 'Hi' };
-  assert.equal((await store.addMessage(message, 'first')).id, 10_001);
+  const room = { since: event.recordedAt, most: 1 };
+  assert.equal((await store.addMessage(message, 'first', room))?.id, 10_001);
 });
 
 test('an external database gets the same numbers and keeps its earlier tables', async (t) => {
   const database = await openDatabase('memory://');
   t.after(() => database.close());
   await writeVersion1Postgres(database);
+  // PostgreSQL also took a GUID in capital letters.
+  const capitals = version1.events.map((event) => ({
+    ...event,
+    ...(event.correctsEventId ? { correctsEventId: event.correctsEventId.toUpperCase() } : {}),
+  }));
+  for (const event of capitals)
+    await database.query('UPDATE wid_events SET document=$2 WHERE id=$1', [
+      event.id,
+      JSON.stringify(event),
+    ]);
   await migrate(database);
   await matchesVersion1(new SqlWorkStore(database));
   // Another start changes nothing.
@@ -223,7 +239,7 @@ test('an external database gets the same numbers and keeps its earlier tables', 
   );
   assert.deepEqual(
     rows.map(({ document }) => document),
-    version1.events,
+    capitals,
   );
 });
 

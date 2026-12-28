@@ -217,10 +217,11 @@ export function addReferences(
   current: Task['references'],
   added: Task['references'],
 ): Task['references'] {
-  const links = new Map(current.map((ref) => [ref.url, ref]));
-  for (const ref of added) if (!links.has(ref.url)) links.set(ref.url, ref);
-  if (links.size > 20) throw new WorkError('A task supports at most 20 references.');
-  return [...links.values()];
+  // Those of the task stay as they are. An answer that is given again counts on their places.
+  const links = [...current];
+  for (const ref of added) if (!links.some(({ url }) => url === ref.url)) links.push(ref);
+  if (links.length > 20) throw new WorkError('A task supports at most 20 references.');
+  return links;
 }
 export interface WorkEvent {
   id: number;

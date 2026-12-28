@@ -4,6 +4,7 @@ import { z } from 'zod';
 // because conversations, links and saved addresses still use it.
 export type Identifier = number | string;
 
+export const highestNumber = 999_999_999;
 const written = /^(?:#?[1-9][0-9]{0,8}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$/;
 
 export const identifierSchema = z.coerce
@@ -15,8 +16,5 @@ export const identifierSchema = z.coerce
   )
   .describe('A number, such as 382. A GUID from before 0.14 also works.');
 
-// The number in a search such as "382" or "#382".
-export function searchedNumber(text: string) {
-  const { data } = identifierSchema.safeParse(text);
-  return typeof data === 'number' ? data : undefined;
-}
+// What a search such as "382", "#382" or an earlier GUID names.
+export const searchedIdentifier = (text = '') => identifierSchema.safeParse(text).data;

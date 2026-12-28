@@ -31,28 +31,28 @@ export class TaskMessages {
   async send(input: unknown, identity: Source): Promise<MessagePage & { sent: Message }> {
     const { text, idempotencyKey, ...reading } = sendMessageSchema.parse(input);
     const source = sourceSchema.parse(identity);
-    refuseCredentials({ text, source });
+    refuseCredentials({ text, source, idempotencyKey });
     const taskId = await this.taskId(reading.taskId);
     const sentAt = this.now();
-    const since = new Date(Date.parse(sentAt) - hourMs).toISOString();
-    if ((await this.store.countMessages({ taskId, since })) >= hourlyLimit)
+    const sent = await this.store.addMessage({ taskId, source, sentAt, text }, idempotencyKey, {
+      since: new Date(Date.parse(sentAt) - hourMs).toISOString(),
+      most: hourlyLimit,
+    });
+    if (!sent)
       throw new WorkError(
         `This task got ${hourlyLimit} messages in the last hour. Stop here and tell the user what is still open.`,
         429,
       );
-    const sent = await this.store.addMessage({ taskId, source, sentAt, text }, idempotencyKey);
     return { ...(await this.read({ ...reading, taskId }, sent.id)), sent };
   }
 
   // `own` is the message that the reader just sent.
   async read(input: z.input<typeof readMessagesSchema>, own?: number): Promise<MessagePage> {
     const { waitSeconds, limit, ...range } = readMessagesSchema.parse(input);
-    const wanted = { ...range, taskId: await this.taskId(range.taskId) };
+    const wanted = { ...range, taskId: await this.taskId(range.taskId), except: own };
     const until = Date.now() + waitSeconds * 1000;
     for (;;) {
-      const messages = (await this.store.messages(wanted, limit + 1))
-        .filter(({ id }) => id !== own)
-        .slice(-limit);
+      const messages = await this.store.messages(wanted, limit);
       if (messages.length || this.stopping?.aborted || Date.now() >= until)
         return {
           taskId: wanted.taskId,

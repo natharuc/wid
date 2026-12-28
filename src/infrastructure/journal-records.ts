@@ -57,6 +57,7 @@ export interface MessageRow {
   sent_at: string;
   text: string;
 }
+export type StoredMessage = Message & { key: string };
 export const readMessage = (row: MessageRow): Message => ({
   id: row.id,
   taskId: row.task_id,
@@ -64,12 +65,13 @@ export const readMessage = (row: MessageRow): Message => ({
   sentAt: row.sent_at,
   text: row.text,
 });
-export function messageConditions({ taskId, after, before, since }: MessageRange) {
+export function messageConditions({ taskId, after, before, since, except }: MessageRange) {
   const limits: [string, number | string | undefined][] = [
     ['task_id=', taskId],
     ['id>', after],
     ['id<', before],
     ['sent_at>=', since],
+    ['id<>', except],
   ];
   return limits.flatMap(([condition, value]) =>
     value === undefined ? [] : [{ condition, value }],

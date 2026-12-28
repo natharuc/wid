@@ -11,7 +11,7 @@ import type {
 } from '../application/ports.js';
 import { contextKey } from '../domain/context.js';
 import { conversationId } from '../domain/conversation-id.js';
-import { searchedNumber, type Identifier } from '../domain/identifier.js';
+import { searchedIdentifier, type Identifier } from '../domain/identifier.js';
 import type { NewMessage } from '../domain/message.js';
 import { eventText, matchesTerms, searchTerms, taskText } from '../domain/search.js';
 import { eventDay } from '../domain/work-digest.js';
@@ -43,6 +43,7 @@ import {
   type EventDocument,
   type MessageRow,
   type StoredCommand,
+  type StoredMessage,
   type TaskDocument,
 } from './journal-records.js';
 
@@ -93,6 +94,23 @@ class SqlReader {
       [id],
     );
     return row && toTask(row);
+  }
+  protected messageRange(range: MessageRange) {
+    const conditions = messageConditions(range);
+    return {
+      where: ['true', ...conditions.map(({ condition }, at) => `${condition}$${at + 1}`)].join(
+        ' AND ',
+      ),
+      values: conditions.map(({ value }) => value),
+    };
+  }
+  async countMessages(range: MessageRange) {
+    const { where, values } = this.messageRange(range);
+    const [{ total }] = await this.rows<{ total: number }>(
+      `SELECT COUNT(*)::int AS total FROM wid_messages WHERE ${where}`,
+      values,
+    );
+    return total;
   }
 }
 
@@ -172,20 +190,26 @@ export class SqlWorkStore extends SqlReader implements Journal {
   commands() {
     return this.rows<StoredCommand>(`SELECT ${commandColumns} FROM wid_commands ORDER BY event_id`);
   }
+  async storedMessages(): Promise<StoredMessage[]> {
+    return (
+      await this.rows<MessageRow & { key: string }>(
+        `SELECT ${messageColumns},key FROM wid_messages ORDER BY id`,
+      )
+    ).map((row) => ({ ...readMessage(row), key: row.key }));
+  }
   async tasks({ context, statuses: wanted, text }: TaskFilter = {}, page?: Page) {
     const terms = text === undefined ? undefined : searchTerms(text);
-    const number = text === undefined ? undefined : searchedNumber(text);
+    const named = searchedIdentifier(text);
+    const isNamed = ({ id, guid }: Task) => named !== undefined && (id === named || guid === named);
     const tasks = (await this.rows<TaskRow>(`SELECT ${taskColumns} FROM wid_tasks ${newestFirst}`))
       .map(toTask)
       .filter(
         (task) =>
           (!context || contextKey(task.context) === contextKey(context)) &&
           (!wanted || wanted.includes(task.status)) &&
-          (!terms ||
-            task.id === number ||
-            (terms.length > 0 && matchesTerms(taskText(task), terms))),
+          (!terms || isNamed(task) || (terms.length > 0 && matchesTerms(taskText(task), terms))),
       )
-      .sort((left, right) => Number(right.id === number) - Number(left.id === number));
+      .sort((left, right) => Number(isNamed(right)) - Number(isNamed(left)));
     return page ? tasks.slice(page.offset, page.offset + page.limit) : tasks;
   }
   async tasksById(ids: readonly Identifier[]) {
@@ -302,7 +326,7 @@ export class SqlWorkStore extends SqlReader implements Journal {
     );
     return value;
   }
-  addMessage(message: NewMessage, key: string) {
+  addMessage(message: NewMessage, key: string, { since, most }: { since: string; most: number }) {
     const { taskId, source, sentAt, text } = message;
     return this.database.transaction(async (tx) => {
       // One after another. Otherwise a reader could see a number before a lower one exists.
@@ -314,6 +338,7 @@ export class SqlWorkStore extends SqlReader implements Journal {
         )
       ).rows;
       if (prior) return requireSameMessage(readMessage(prior), message);
+      if ((await new SqlReader(tx).countMessages({ taskId, since })) >= most) return undefined;
       const { rows } = await tx.query<MessageRow>(
         `INSERT INTO wid_messages(task_id,agent,session_id,sent_at,text,key)
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${messageColumns}`,
@@ -321,15 +346,6 @@ export class SqlWorkStore extends SqlReader implements Journal {
       );
       return readMessage(rows[0]);
     });
-  }
-  private messageRange(range: MessageRange) {
-    const conditions = messageConditions(range);
-    return {
-      where: ['true', ...conditions.map(({ condition }, at) => `${condition}$${at + 1}`)].join(
-        ' AND ',
-      ),
-      values: conditions.map(({ value }) => value),
-    };
   }
   async messages(range: MessageRange, limit?: number) {
     const { where, values } = this.messageRange(range);
@@ -342,14 +358,6 @@ export class SqlWorkStore extends SqlReader implements Journal {
     )
       .map(readMessage)
       .reverse();
-  }
-  async countMessages(range: MessageRange) {
-    const { where, values } = this.messageRange(range);
-    const [{ total }] = await this.rows<{ total: number }>(
-      `SELECT COUNT(*)::int AS total FROM wid_messages WHERE ${where}`,
-      values,
-    );
-    return total;
   }
   close() {
     return this.database.close();

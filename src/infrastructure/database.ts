@@ -100,7 +100,7 @@ const copyEarlier = [
   `INSERT INTO wid_events(id,guid,task_id,corrects_event_id,document)
    SELECT e.sequence, e.id, t.id, o.sequence, e.document-'id'-'taskId'-'correctsEventId'
    FROM ${earlier('wid_events')} e JOIN wid_tasks t ON t.guid=e.task_id
-     LEFT JOIN ${earlier('wid_events')} o ON o.id::text=e.document->>'correctsEventId'`,
+     LEFT JOIN ${earlier('wid_events')} o ON o.id::text=lower(e.document->>'correctsEventId')`,
   `INSERT INTO wid_commands(source,key,fingerprint,event_id,status,context,reference_count)
    SELECT c.source, c.key, c.fingerprint, e.id, c.result->'task'->>'status',
      COALESCE(c.result->'task'->>'context','${DEFAULT_CONTEXT}'),

@@ -12,8 +12,8 @@ import type {
 } from '../application/ports.js';
 import { contextKey } from '../domain/context.js';
 import { conversationId } from '../domain/conversation-id.js';
-import { searchedNumber, type Identifier } from '../domain/identifier.js';
-import type { NewMessage } from '../domain/message.js';
+import { searchedIdentifier, type Identifier } from '../domain/identifier.js';
+import type { Message, NewMessage } from '../domain/message.js';
 import { eventText, searchTerms, taskText } from '../domain/search.js';
 import {
   statuses,
@@ -43,6 +43,7 @@ import {
   taskDocument,
   type MessageRow,
   type StoredCommand,
+  type StoredMessage,
 } from './journal-records.js';
 import { prepareJournal, verifyJournal } from './journal-schema.js';
 
@@ -152,6 +153,25 @@ function insertCommand(db: Connection, command: StoredCommand) {
     command.context,
     command.referenceCount,
   );
+}
+
+function insertMessage(
+  db: Connection,
+  message: NewMessage & { id?: number },
+  key: string,
+): Message {
+  const { source, sentAt, taskId, text } = message;
+  const { lastInsertRowid } = db.run(
+    'INSERT INTO messages(id,task_id,agent,session_id,sent_at,text,key) VALUES (?,?,?,?,?,?,?)',
+    message.id ?? null,
+    taskId,
+    source.agent,
+    source.sessionId ?? null,
+    sentAt,
+    text,
+    key,
+  );
+  return { ...message, id: Number(lastInsertRowid) };
 }
 
 class SqliteWorkUnit implements WorkUnit {
@@ -265,11 +285,17 @@ export class SqliteWorkStore implements Journal {
   }
 
   // Loads a journal that another engine kept. Everything keeps its number.
-  import(journal: { tasks: Task[]; events: WorkEvent[]; commands: StoredCommand[] }) {
+  import(journal: {
+    tasks: Task[];
+    events: WorkEvent[];
+    commands: StoredCommand[];
+    messages: StoredMessage[];
+  }) {
     return this.exclusive(() => {
       for (const task of journal.tasks) insertTask(this.writer, task);
       for (const event of journal.events) insertEvent(this.writer, event);
       for (const command of journal.commands) insertCommand(this.writer, command);
+      for (const { key, ...message } of journal.messages) insertMessage(this.writer, message, key);
     });
   }
 
@@ -277,6 +303,12 @@ export class SqliteWorkStore implements Journal {
     return this.reader
       .all<StoredCommand & Row>(`SELECT ${commandColumns} FROM commands ORDER BY event_id`)
       .map((command) => ({ ...command }));
+  }
+
+  async storedMessages(): Promise<StoredMessage[]> {
+    return this.reader
+      .all<MessageRow & { key: string }>(`SELECT ${messageColumns},key FROM messages ORDER BY id`)
+      .map((row) => ({ ...readMessage(row), key: row.key }));
   }
 
   private taskFilter({ context, statuses: wanted, text }: TaskFilter) {
@@ -290,26 +322,29 @@ export class SqliteWorkStore implements Journal {
       conditions.push('status IN (SELECT value FROM json_each(?))');
       values.push(JSON.stringify(wanted));
     }
-    const number = text === undefined ? undefined : searchedNumber(text);
+    const named = searchedIdentifier(text) ?? null;
+    const isNamed = `${nameColumn(named ?? 0)} IS ?`;
     if (text !== undefined) {
       const terms = searchTerms(text);
       if (!terms.length) conditions.push('0');
       else {
-        conditions.push('(id=? OR id IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?))');
-        values.push(number ?? null, everyTerm(terms));
+        conditions.push(
+          `(${isNamed} OR id IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?))`,
+        );
+        values.push(named, everyTerm(terms));
       }
     }
-    return { where: conditions.join(' AND '), values, number };
+    return { where: conditions.join(' AND '), values, isNamed, named };
   }
 
   async tasks(filter: TaskFilter = {}, page: Page = { limit: -1, offset: 0 }) {
-    const { where, values, number } = this.taskFilter(filter);
+    const { where, values, isNamed, named } = this.taskFilter(filter);
     return this.reader
       .all<TaskRow>(
         `SELECT ${taskColumns} FROM tasks WHERE ${where}
-         ORDER BY ${number ? 'id=? DESC,' : ''} updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+         ORDER BY ${named ? `${isNamed} DESC,` : ''} updated_at DESC, id DESC LIMIT ? OFFSET ?`,
         ...values,
-        ...(number ? [number] : []),
+        ...(named ? [named] : []),
         page.limit,
         page.offset,
       )
@@ -481,25 +516,16 @@ export class SqliteWorkStore implements Journal {
     )!.value;
   }
 
-  addMessage(message: NewMessage, key: string) {
-    const { taskId, source, sentAt, text } = message;
-    return this.exclusive(() => {
+  addMessage(message: NewMessage, key: string, { since, most }: { since: string; most: number }) {
+    return this.exclusive(async () => {
       const prior = this.writer.get<MessageRow>(
         `SELECT ${messageColumns} FROM messages WHERE agent=? AND key=?`,
-        source.agent,
+        message.source.agent,
         key,
       );
       if (prior) return requireSameMessage(readMessage(prior), message);
-      const { lastInsertRowid } = this.writer.run(
-        'INSERT INTO messages(task_id,agent,session_id,sent_at,text,key) VALUES (?,?,?,?,?,?)',
-        taskId,
-        source.agent,
-        source.sessionId ?? null,
-        sentAt,
-        text,
-        key,
-      );
-      return { ...message, id: Number(lastInsertRowid) };
+      if ((await this.countMessages({ taskId: message.taskId, since })) >= most) return undefined;
+      return insertMessage(this.writer, message, key);
     });
   }
 

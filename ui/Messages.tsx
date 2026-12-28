@@ -5,7 +5,7 @@ import { formatInstant, plural } from './format';
 import { agentName } from './labels';
 import { AgentIcon, Panel, Problem } from './parts';
 
-// What the agents on a task wrote to each other. The first one to write is on the left.
+// What the agents on a task wrote to each other.
 export function Messages({
   path,
   page,
@@ -25,11 +25,13 @@ export function Messages({
   const messages = [...(kept?.messages ?? []).filter(({ id }) => !known.has(id)), ...page.messages];
   const { earlier } = kept ?? page;
   const newest = messages.at(-1)?.id;
+  // An agent keeps its side, although the oldest message shown changes with each new one.
+  const left = useRef<string>(undefined);
+  left.current ??= messages[0]?.source.agent;
   useEffect(() => {
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [newest]);
   if (!messages.length) return null;
-  const first = messages[0].source.agent;
   const showEarlier = async () => {
     setBusy(true);
     setError('');
@@ -75,7 +77,10 @@ export function Messages({
         {error && <Problem message={error} />}
         <ol>
           {messages.map(({ id, source, sentAt, text }) => (
-            <li key={id} className={`chat ${source.agent === first ? 'chat-start' : 'chat-end'}`}>
+            <li
+              key={id}
+              className={`chat ${source.agent === left.current ? 'chat-start' : 'chat-end'}`}
+            >
               <div className="chat-image">
                 <AgentIcon agent={source.agent} />
               </div>

@@ -67,7 +67,7 @@ for (const [engine, open] of Object.entries(engines)) {
     );
     const answered = await asked;
     assert.equal(answered.sent.id, 1);
-    assert.deepEqual(texts(answered), ['Port 8080.']);
+    assert.deepEqual([texts(answered), answered.earlier], [['Port 8080.'], 0]);
     assert.deepEqual(answered.messages[0].source, claude);
     assert.deepEqual((await messages.last(taskId))?.text, 'Port 8080.');
 
@@ -87,6 +87,8 @@ for (const [engine, open] of Object.entries(engines)) {
     const earlier = await messages.read({ taskId, limit: 1, before: 3 });
     assert.deepEqual([texts(earlier), earlier.earlier], [['Port 8080.'], 1]);
     assert.deepEqual(texts(await messages.read({ taskId: other })), []);
+    assert.deepEqual(texts(await messages.read({ taskId, after: 999_999_999 })), []);
+    await assert.rejects(messages.read({ taskId, after: 1_000_000_000 }));
     assert.deepEqual(texts({ messages: await messages.of([(await store.task(other))!]) }), []);
     assert.equal((await messages.of(await store.tasks())).length, 4);
 
@@ -96,10 +98,11 @@ for (const [engine, open] of Object.entries(engines)) {
     await assert.rejects(messages.read({ taskId: 999 }), /Task not found/);
     await assert.rejects(messages.send({ taskId, text: ' ', idempotencyKey: 'x' }, codex));
     const token = `ghp_${'TestOnly123A'.repeat(3)}`;
-    await assert.rejects(
-      send(`Use ${token}`),
-      (error: Error) => /GitHub token/.test(error.message) && !error.message.includes(token),
-    );
+    for (const refused of [send(`Use ${token}`), send('Plain', codex, { idempotencyKey: token })])
+      await assert.rejects(
+        refused,
+        (error: Error) => /GitHub token/.test(error.message) && !error.message.includes(token),
+      );
     assert.equal(await store.countMessages({}), 4);
   });
 
@@ -116,13 +119,19 @@ for (const [engine, open] of Object.entries(engines)) {
         { taskId: task.id, text: `Message ${index}`, idempotencyKey: `${index}` },
         index % 2 ? codex : claude,
       );
-    for (let index = 1; index <= 100; index++) {
+    for (let index = 1; index <= 95; index++) {
       await send(index);
       now += 1000;
     }
-    await assert.rejects(send(101), /tell the user/);
+    const together = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, index) => send(96 + index)),
+    );
+    assert.equal(together.filter(({ status }) => status === 'fulfilled').length, 5);
+    await assert.rejects(send(106), /tell the user/);
+    // An agent that did not get the answer sends the same message again.
+    assert.equal((await send(95)).sent.id, 95);
     now += 3_600_000;
-    assert.equal((await send(101)).sent.id, 101);
+    assert.equal((await send(106)).sent.id, 101);
   });
 }
 

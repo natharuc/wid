@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { identifierSchema } from './identifier.js';
+import { highestNumber, identifierSchema } from './identifier.js';
 import type { Source } from './work.js';
 
 // What one agent writes to the others on a task. It is no work of the user, so no report counts it.
@@ -18,6 +18,7 @@ const reading = {
     .number()
     .int()
     .min(0)
+    .max(highestNumber)
     .optional()
     .describe('Number of the last message that you read. Without it, the newest messages come.'),
   // Many agents end a call that takes a minute.
@@ -32,7 +33,13 @@ const reading = {
 };
 export const readMessagesSchema = z.object({
   ...reading,
-  before: z.coerce.number().int().min(1).optional().describe('Only messages before this number.'),
+  before: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(highestNumber)
+    .optional()
+    .describe('Only messages before this number.'),
 });
 export const sendMessageSchema = z.object({
   ...reading,

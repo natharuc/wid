@@ -79,10 +79,16 @@ export interface MessageRange {
   before?: number;
   // Only messages sent at this instant or later.
   since?: string;
+  except?: number;
 }
 export interface MessageStore {
-  // The same key of an agent always means the same message.
-  addMessage(message: NewMessage, key: string): Promise<Message>;
+  // The same key of an agent always means the same message. A new one is not stored when its task
+  // already got `most` messages since `since`.
+  addMessage(
+    message: NewMessage,
+    key: string,
+    room: { since: string; most: number },
+  ): Promise<Message | undefined>;
   // The newest messages of the range, the oldest of them first.
   messages(range: MessageRange, limit?: number): Promise<Message[]>;
   countMessages(range: MessageRange): Promise<number>;
