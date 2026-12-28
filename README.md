@@ -1,18 +1,18 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/05-check/logo/wid-logo-dark.svg">
-  <img src="brand/05-check/logo/wid-logo-light.svg" alt="WID" width="220">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/natharuc/wid/main/brand/05-check/logo/wid-logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/natharuc/wid/main/brand/05-check/logo/wid-logo-light.svg" alt="WID" width="220">
 </picture>
 
-WID is a journal of the work you do with AI agents. The agents write it while they work, and you read it in your browser. It runs on your computer and sends none of your data.
+WID is made for AI agents. They write a journal of your work while they do it, and you read it in your browser, together with the AI usage of the whole computer. It runs on your computer and sends none of your data.
 
-**[natharuc.github.io/wid](https://natharuc.github.io/wid/)**
+**[natharuc.github.io/wid](https://natharuc.github.io/wid/)** · **[How WID works](https://natharuc.github.io/wid/how-it-works/)**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="site/public/screens/overview-dark.webp">
-  <img src="site/public/screens/overview-light.webp" alt="The WID overview: four tasks of today with their latest results, credentials to review and AI usage of the last seven days.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/natharuc/wid/main/site/public/screens/overview-dark.webp">
+  <img src="https://raw.githubusercontent.com/natharuc/wid/main/site/public/screens/overview-light.webp" alt="The WID overview: four tasks of today with their latest results, credentials to review and AI usage of the last seven days.">
 </picture>
 
-WID 0.12 with sample data.
+WID with sample data.
 
 ## Install
 
@@ -33,47 +33,49 @@ function wid { & "$env:ProgramFiles\WID\runtime\node.exe" "$env:ProgramFiles\WID
 On Windows, macOS or Linux with Node.js 22.13 or later:
 
 ```sh
-npm install -g https://github.com/natharuc/wid/releases/latest/download/wid.tgz
+npm install -g wid-diary
 wid start --background
 ```
 
-The package is `@natharuc/wid`. The npm name `wid` belongs to another project.
+The package is [wid-diary](https://www.npmjs.com/package/wid-diary) and its command is `wid`. If you installed an earlier version from GitHub, remove it first with `npm uninstall -g @natharuc/wid`.
 
 ### Connect your agents
 
-Open **http://127.0.0.1:4318**, turn on your agents on the **Agents** page and open a new session of each one. `wid agent claude` does the same in a terminal. No agent is turned on by itself, and WID changes [only its own entries](#agent-configuration) in their configuration.
+There is nothing to set up. WID looks for Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI and OpenCode when it starts and once a minute after that, and turns on each one that it finds. Open a new session of the agent, because agents read their configuration when a session opens. From then on, the agents create the tasks and record what was done. To correct a record, ask an agent.
 
-From then on, the agents create the tasks and record what was done. To correct a record, ask an agent.
+Open **http://127.0.0.1:4318** to read the journal. To turn an agent off, use the **Agents** page or `wid agent claude --disable`. It stays off until you turn it on again. WID changes [only its own entries](#agent-configuration) in the configuration of an agent. With a [data folder of your own](#data-and-privacy), turn the agents on yourself.
 
 ## Dashboard
 
 | Page     | What it shows                                                                                                                                                                                       |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview | Today, or the last day with records, the last 14 days, the open work, and short panels for Security and AI usage.                                                                                   |
-| Journal  | One day by task, with results, author and evidence. A calendar of the month with the human time recorded and the days without it.                                                                   |
+| Overview | Today, or the last day with records, with the number of AI conversations that nobody recorded. The last 14 days, the open work, and short panels for Security and AI usage.                         |
+| Journal  | One day by task, with results, author and evidence, and the AI conversations of that day without a record. A calendar of the month with the human time recorded and the days without it.            |
 | Tasks    | Search by title, project, company or link, and filters by status. Each task has a page, `/task/{id}`, with the latest result, the history, the human time per day, the links and the conversations. |
-| AI usage | Conversations, prompts, responses and tokens of the last 7, 14, 30 or 90 days, by agent, project and model.                                                                                         |
+| AI usage | Conversations, prompts, responses and tokens of the last 7, 14, 30 or 90 days or the last 12 months, by agent, project and model.                                                                   |
 | Security | Exposed credentials and personal data, and the checks before sending. On Windows, also alerts, a check for any text, and network data.                                                              |
 | Agents   | The agents on this computer, whether they use WID and when they last recorded something.                                                                                                            |
 | Settings | Time zone, theme, reading of conversation files, JSON export and version.                                                                                                                           |
 
-Ctrl+K searches tasks and everything recorded. **Copy summary** copies a day as text. The dashboard is for reading and has no forms to create or change tasks.
+Ctrl+K searches tasks and everything recorded. **Copy summary** copies a day as text. **Copy request for an agent** copies a text that asks an agent to record the conversations without a record. The dashboard is for reading and has no forms to create or change tasks.
 
 ## Conversation files
 
-Codex, Claude Code, GitHub Copilot CLI and OpenCode save their conversations in files on your computer. WID can read these files to count AI usage and to find credentials and personal data in them. **This is off until you turn it on**, on the AI usage or the Security page. In Settings, you can stop it and delete everything it stored.
+Codex, Claude Code, GitHub Copilot and OpenCode save their conversations in files on your computer. WID can read these files to count AI usage, to show the conversations that nobody recorded and to find credentials and personal data in them. **This is off until you turn it on**, on the AI usage or the Security page. In Settings, you can stop it and delete everything it stored.
 
-- **WID keeps** counts, dates, model names, project folder names, file names, conversation IDs and hashed response IDs. For each finding, it keeps the type, the origin, the project and the dates. A credential also gets a keyed fingerprint, so that WID recognizes the same value again.
+- **WID keeps** counts, dates, model names, project folder names, file names, conversation IDs, hashed response IDs and the WID tasks that a conversation wrote to. For each finding, it keeps the type, the origin, the project and the dates. A credential also gets a keyed fingerprint, so that WID recognizes the same value again.
 - **WID never keeps or sends** the text of a conversation, the value of a credential or personal data.
+- **Your agents can read** the counts, the model and project names and the list of conversations without a record. They cannot read the findings.
 
-| Agent              | Files that WID reads                                              |
-| ------------------ | ----------------------------------------------------------------- |
-| Codex              | `sessions` and `archived_sessions` in `$CODEX_HOME` or `~/.codex` |
-| Claude Code        | `projects` in `$CLAUDE_CONFIG_DIR` or `~/.claude`                 |
-| GitHub Copilot CLI | `session-state` in `$COPILOT_HOME` or `~/.copilot`                |
-| OpenCode           | `opencode/opencode.db` in `$XDG_DATA_HOME` or `~/.local/share`    |
+| Agent                     | Files that WID reads                                                                          |
+| ------------------------- | --------------------------------------------------------------------------------------------- |
+| Codex                     | `sessions` and `archived_sessions` in `$CODEX_HOME` or `~/.codex`                             |
+| Claude Code               | `projects` in `$CLAUDE_CONFIG_DIR` or `~/.claude`                                             |
+| GitHub Copilot CLI        | `session-state` in `$COPILOT_HOME` or `~/.copilot`                                            |
+| GitHub Copilot in VS Code | `chatSessions` and `emptyWindowChatSessions` in the user data of VS Code and VS Code Insiders |
+| OpenCode                  | `opencode/opencode.db` in `$XDG_DATA_HOME` or `~/.local/share`                                |
 
-WID reads the files in place and never changes them. Every three minutes it reads what is new, and it deletes its own results after 400 days. Copilot does not save how many tokens it reads. Compressed Codex files need Node.js 22.15 or later.
+WID reads the files in place and never changes them. Every three minutes it reads what is new, and it deletes its own results after 400 days. Copilot CLI does not save how many tokens it reads, and VS Code saves no complete token counts. WID shows these amounts as unknown. Compressed Codex files need Node.js 22.15 or later.
 
 ### Exposed credentials and personal data
 
@@ -90,7 +92,7 @@ wid security claude alert
 wid security codex block-critical
 ```
 
-`alert` warns about possible sensitive content. `block-critical` also blocks prompts with credentials or private keys. `off` stops the check. Open a new session afterwards. Codex asks you to review the hook before it runs.
+`alert` warns about possible sensitive content. `block-critical` also blocks prompts with credentials or private keys. `off` stops the check, and turning off the agent removes it. Open a new session afterwards. Codex asks you to review the hook before it runs.
 
 The check covers only the text of the prompt, up to 64 KiB. Attachments, files that the agent reads, chats in the browser and cloud sessions are outside it. The Security page shows when the last prompt was checked. On any system, `wid security check` checks UTF-8 text from stdin.
 
@@ -125,20 +127,21 @@ The selector in the header filters the work pages, the search and the export. AI
 
 ## MCP tools
 
-| Tool                                                                 | Use                                                                                                        |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `wid_list_tasks`                                                     | Find or list tasks, with their latest fact.                                                                |
-| `wid_get_task`                                                       | Read one task with its totals and newest records.                                                          |
-| `wid_search_history`                                                 | Search everything recorded, newest day first.                                                              |
-| `wid_create_task`                                                    | Record the intention to work.                                                                              |
-| `wid_record_event`                                                   | Record progress, decisions, blockers, results, links, past facts and corrections.                          |
-| `wid_estimate_day`                                                   | Set the estimated human time of a task on a day.                                                           |
-| `wid_report_day`, `wid_report_month`                                 | Read the activity and the time of a day or a month.                                                        |
-| `wid_list_contexts`                                                  | List the contexts in use.                                                                                  |
-| `wid_check_local_prompt`                                             | Check a prompt before it is sent. The hooks of the Windows service call it.                                |
-| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, AI requests and alerts. Only after `wid network share --agent <id> --consent`. |
+| Tool                                                                 | Use                                                                                                                               |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `wid_list_tasks`                                                     | Find or list tasks, with their latest fact.                                                                                       |
+| `wid_get_task`                                                       | Read one task with its totals and newest records.                                                                                 |
+| `wid_search_history`                                                 | Search everything recorded, newest day first.                                                                                     |
+| `wid_create_task`                                                    | Record the intention to work.                                                                                                     |
+| `wid_record_event`                                                   | Record progress, decisions, blockers, results, links, past facts and corrections.                                                 |
+| `wid_estimate_day`                                                   | Set the estimated human time of a task on a day.                                                                                  |
+| `wid_report_day`, `wid_report_month`                                 | Read the activity and the time of a day or a month.                                                                               |
+| `wid_report_usage`                                                   | Read the AI usage of the last days and the number of conversations without a record. Only while WID reads the conversation files. |
+| `wid_list_contexts`                                                  | List the contexts in use.                                                                                                         |
+| `wid_check_local_prompt`                                             | Check a prompt before it is sent. The hooks of the Windows service call it.                                                       |
+| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, AI requests and alerts. Only after `wid network share --agent <id> --consent`.                        |
 
-WID sends its rules to each agent, but the agent has to follow them. WID does not see work that no agent recorded.
+WID sends its rules to each agent, but the agent has to follow them. Work that no agent recorded is not in the journal.
 
 ### Create a task
 
@@ -219,16 +222,18 @@ Records are never edited or deleted. A correction is a new record, and each reco
 
 ## Agent configuration
 
-| Agent                                                                                                                      | MCP entry                                                       | Instructions                          |
-| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------- |
-| [Codex](https://developers.openai.com/codex/mcp)                                                                           | `$CODEX_HOME/config.toml` or `~/.codex/config.toml`             | Marked block in `AGENTS.md` there     |
-| [Claude Code](https://code.claude.com/docs/en/mcp)                                                                         | `~/.claude.json`                                                | Marked block in `~/.claude/CLAUDE.md` |
-| [Cursor](https://cursor.com/docs/mcp)                                                                                      | `~/.cursor/mcp.json`                                            | From MCP                              |
-| [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) CLI and harness | `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` | From MCP                              |
-| [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)                                                                 | `~/.gemini/settings.json`                                       | From MCP                              |
-| [OpenCode 2](https://opencode.ai/docs/mcp-servers/)                                                                        | `~/.config/opencode/opencode.json`, or `.jsonc` when it exists  | From MCP                              |
+| Agent                                                                                                                                      | MCP entry                                                       | Instructions                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [Codex](https://developers.openai.com/codex/mcp)                                                                                           | `$CODEX_HOME/config.toml` or `~/.codex/config.toml`             | Marked block in `AGENTS.md` there                                  |
+| [Claude Code](https://code.claude.com/docs/en/mcp)                                                                                         | `~/.claude.json`, or `.claude.json` in `$CLAUDE_CONFIG_DIR`     | Marked block in `CLAUDE.md` in `~/.claude` or `$CLAUDE_CONFIG_DIR` |
+| [Cursor](https://cursor.com/docs/mcp)                                                                                                      | `~/.cursor/mcp.json`                                            | From MCP                                                           |
+| [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) in the CLI, the app and VS Code | `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` | Marked block in `copilot-instructions.md` there                    |
+| [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)                                                                                 | `~/.gemini/settings.json`                                       | From MCP                                                           |
+| [OpenCode](https://opencode.ai/docs/mcp-servers/) 1 and 2                                                                                  | `~/.config/opencode/opencode.json`, or `.jsonc` when it exists  | The file `wid.md` there, listed in `instructions`                  |
 
-WID keeps comments and other settings, and refuses to replace a `wid` entry of another installation. `wid agent <id> --disable` removes only what WID added. The entries hold full paths, so turn the agents off and on again when WID moves to another folder. With the npm package, `wid hook-install claude` adds an optional reminder at the start of each Claude Code session.
+An agent counts as installed when WID finds its program or files that only the agent writes. An empty configuration folder is not enough. `wid setup` shows what WID found.
+
+WID keeps comments, other settings and the options that you add to its entry. It refuses to replace a `wid` entry of another installation that still exists, and to change a file that is read-only or not UTF-8 text. The Agents page then shows the reason. When WID starts, it brings its own entries and instructions up to date, so remove them with the switch and not by hand. Turning an agent off removes only what WID added. With the npm package, `wid hook-install claude` adds an optional reminder at the start of each Claude Code session.
 
 ## Data and privacy
 
@@ -266,6 +271,8 @@ Cloud agents cannot reach this address.
 
 The journal is one SQLite file. WID copies it to `backups` when it starts and every two hours if something changed. It keeps one copy per day, for the last seven days with changes. If the journal file is damaged or missing, WID sets aside what is left of it, restores the newest sound copy and shows this in the dashboard. Without a sound copy, it keeps the damaged file, reports the error and does not start.
 
+If `settings.json` is damaged, WID keeps it under another name, starts with the default settings and shows this in the dashboard.
+
 To keep a copy somewhere else, take a file from `backups`. `journal.sqlite` can be incomplete while WID runs.
 
 Versions before 0.12 kept the journal in an embedded PostgreSQL. The first start of 0.12 copies it to SQLite, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original and tries again at the next start. A small file named `postgres` stops older versions from opening the outdated journal.
@@ -302,7 +309,7 @@ To update the npm package:
 
 ```sh
 wid stop
-npm install -g --prefer-online https://github.com/natharuc/wid/releases/latest/download/wid.tgz
+npm install -g wid-diary@latest
 wid start --background
 # Only if you use the scheduled task:
 wid autostart install
@@ -311,6 +318,18 @@ wid autostart install
 An agent also starts WID when it is not running. If that agent runs inside an app that Windows isolates, such as the Claude desktop app, the files that WID then creates are visible only to that app. Use the scheduled task or the Windows installer to avoid this.
 
 After an update from a version before 0.12, open new sessions of your agents. Older sessions do not send the local key.
+
+### Remove WID
+
+When you uninstall WID in Windows, it also takes everything that it added out of your agents. With npm, do this first:
+
+```sh
+wid stop
+wid disconnect
+npm uninstall -g wid-diary
+```
+
+If you use the scheduled task, run `wid autostart remove` instead of `wid stop`. `wid disconnect` names each file that it could not change. The journal stays in the data folder until you delete it, and a new installation continues it.
 
 ## Development
 
@@ -324,7 +343,7 @@ npm run build
 node bin/wid.mjs start --data-dir .wid
 ```
 
-`npm install` also builds. `--data-dir .wid` keeps your own journal out of the way. If WID already runs on this computer, set another `port` in `.wid/settings.json`. `npm run build:site` builds the [public page](https://natharuc.github.io/wid/) in `artifacts/site`. If PATH is too long for `cmd.exe`, add `--script-shell pwsh` to the npm commands.
+`--data-dir .wid` keeps your own journal out of the way. If WID already runs on this computer, set another `port` in `.wid/settings.json`. `npm run build:site` builds the [public page](https://natharuc.github.io/wid/) in `artifacts/site`. If PATH is too long for `cmd.exe`, add `--script-shell pwsh` to the npm commands.
 
 ```text
 src/domain/           rules of records, time, contexts and detection
@@ -343,7 +362,7 @@ The domain does not know HTTP, MCP, the dashboard or the database. [AGENTS.md](A
 ## Limits
 
 - The journal contains only what agents recorded. It is not a complete list of your work or a timesheet.
-- AI usage covers only the files of the four agents on this computer. Chats in the browser and cloud sessions are not counted.
+- AI usage covers only the conversation files of the agents [listed above](#conversation-files) on this computer. Chats in the browser and cloud sessions are not counted.
 - Automatic start, prompt checks and network data need Windows. The automated tests run on Windows.
 - WID does not synchronize with GitHub, Azure DevOps or Slack.
 
