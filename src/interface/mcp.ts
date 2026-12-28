@@ -7,6 +7,7 @@ import {
   monthSchema,
   recordSchema,
   sourceSchema,
+  WorkError,
   type Source,
 } from '../domain/work.js';
 import { identifierSchema } from '../domain/identifier.js';
@@ -20,6 +21,7 @@ import {
   type NetworkMcpGateway,
   type NetworkMcpKind,
 } from './network-mcp.js';
+import { publicError } from './public-error.js';
 import {
   searchQuerySchema,
   taskEventsSchema,
@@ -60,7 +62,7 @@ export function makeMcp(
     } catch (error) {
       return {
         isError: true,
-        content: [{ type: 'text' as const, text: (error as Error).message }],
+        content: [{ type: 'text' as const, text: publicError(error).message }],
       };
     }
   };
@@ -255,7 +257,7 @@ export function makeMcp(
                 throw new Error('Unexpected report scope.');
               return report;
             } catch {
-              throw new Error(
+              throw new WorkError(
                 'Aggregate network report unavailable. Check the local sharing grant.',
               );
             }

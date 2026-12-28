@@ -1,6 +1,6 @@
 import express from 'express';
 import { resolve } from 'node:path';
-import { z, ZodError } from 'zod';
+import { z } from 'zod';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { ConversationReports } from '../application/conversation-reports.js';
 import type { TaskMessages } from '../application/task-messages.js';
@@ -33,6 +33,7 @@ import {
 } from './ai-call-telemetry-http.js';
 import { telemetryPath } from '../infrastructure/ai-call-telemetry-access.js';
 import { authorizationOf, openBrowserSession, type LocalAccess } from './local-access.js';
+import { publicError } from './public-error.js';
 import {
   agentGateway,
   countByDay,
@@ -495,24 +496,13 @@ export function createApp(options: {
   );
   app.use(
     (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      if (error instanceof ZodError)
-        return res.status(400).json({
-          error: error.issues
-            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-            .join('; '),
-        });
-      if (error instanceof WorkError)
-        return res.status(error.status).json({ error: error.message });
       if (error instanceof SyntaxError) return res.status(400).json({ error: 'Invalid JSON.' });
       if ((error as { type?: unknown } | null)?.type === 'entity.too.large')
         return res.status(413).json({
           error: 'This request is too large. Send less than 128 KB, for example a shorter summary.',
         });
-      // Never expose SQL, connection strings, local configuration contents or submitted data.
-      console.error('WID operation failed:', error instanceof Error ? error.name : 'UnknownError');
-      res
-        .status(500)
-        .json({ error: 'Local operation failed. Check the configuration and try again.' });
+      const { status, message } = publicError(error);
+      res.status(status).json({ error: message });
     },
   );
   return app;

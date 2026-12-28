@@ -6,6 +6,10 @@
     <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of WID is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Replaces every program and file that differs. By its own rules, Windows Installer skips a
+         program that is older than the installed one, and then removes the installed one together
+         with the earlier version of WID. -->
+    <Property Id="REINSTALLMODE" Value="dmus" />
     <!-- Open agent sessions run the MCP process of WID, and an update must not end them. Windows
          deletes the program that they still use at the next restart, and nothing else needs one. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />

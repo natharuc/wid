@@ -30,12 +30,13 @@ export async function serviceUrl(directory: string) {
 export async function probeService(
   url: string,
   directory: string,
+  timeoutMs = 700,
 ): Promise<'own' | 'foreign' | 'unavailable'> {
   const challenge = randomBytes(24).toString('base64url');
   try {
     const response = await fetch(`${url}/health`, {
       headers: { 'X-WID-Challenge': challenge },
-      signal: AbortSignal.timeout(700),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     try {
       const result = (await response.json()) as {

@@ -19,9 +19,12 @@ import { makeMcp, promptCheckTool } from './mcp.js';
 import { checkMcpPrompt } from './prompt-protection-hook.js';
 import type { WorkGateway } from './views.js';
 
-const listTimeoutMs = 5000;
-// A tool waits up to 50 seconds for the message of another agent.
-const callTimeoutMs = 65_000;
+const timeoutsMs = {
+  // An agent gives up on a server that starts slowly.
+  'tools/list': { proof: 700, answer: 5000 },
+  // A tool waits up to 50 seconds for the message of another agent.
+  'tools/call': { proof: 5000, answer: 65_000 },
+};
 
 // An agent keeps this process while a conversation is open, also when an update replaces WID. So it
 // has no rules of its own: it passes every call on, and the installed version decides which tools
@@ -35,31 +38,28 @@ export async function runStdio(
   const journalKey = () => new JournalKey(directory).read();
   const networkFiles = new NetworkFiles(directory);
   let url = await serviceUrl(directory);
-  let generation = 0;
   let recovery: Promise<void> | undefined;
+  let announcement: Promise<void> | undefined;
   // Only these get the network owner key. Every other call carries the journal key.
   let networkTools = new Set<string>();
   // What the agent got last, and the version of the service that gave it.
   let known: { tools?: Tool[]; version?: string } = {};
 
-  async function recover(failedGeneration: number) {
-    if (failedGeneration !== generation) return;
-    recovery ??= connectBackend(directory)
-      .then((nextUrl) => {
-        url = nextUrl;
-        generation++;
+  // Starts WID where no Windows service does it, or waits for the service.
+  const recover = () =>
+    (recovery ??= connectBackend(directory)
+      .then((found) => {
+        url = found;
       })
       .finally(() => {
         recovery = undefined;
-      });
-    await recovery;
-  }
+      }));
 
-  async function send<T>(
-    method: 'tools/list' | 'tools/call',
-    params: object,
-    key: string | undefined,
-  ) {
+  async function send<T>(method: keyof typeof timeoutsMs, params: object, key: string | undefined) {
+    const { proof, answer } = timeoutsMs[method];
+    // Another program can have taken the port since the last request.
+    if ((await probeService(url, directory, proof)) !== 'own')
+      throw new TypeError('WID does not answer.');
     const response = await fetch(`${url}/mcp/${agent}`, {
       method: 'POST',
       headers: {
@@ -69,7 +69,7 @@ export async function runStdio(
       },
       redirect: 'error',
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: AbortSignal.timeout(method === 'tools/list' ? listTimeoutMs : callTimeoutMs),
+      signal: AbortSignal.timeout(answer),
     });
     const { result, error } = (await response.json().catch((problem) => {
       if (response.ok) throw problem;
@@ -84,7 +84,6 @@ export async function runStdio(
   }
 
   async function call(params: { name: string }) {
-    const startedAtGeneration = generation;
     const attempt = async () =>
       send<CallToolResult>(
         'tools/call',
@@ -92,23 +91,20 @@ export async function runStdio(
         await (networkTools.has(params.name) ? networkFiles.getAccessKey() : journalKey()),
       );
     try {
-      if ((await probeService(url, directory)) !== 'own')
-        throw new TypeError('WID does not answer.');
       return await attempt();
     } catch (error) {
       if (!isTransportFailure(error)) throw error;
-      await recover(startedAtGeneration);
+      await recover();
       // The sole retry sends the same call again, with the same idempotency key.
       return attempt();
     }
   }
 
-  // An agent gives up on a server that starts slowly, so this does not wait for the service.
+  // Without a version, the service did not answer, and these are the tools of this program.
   async function currentTools(): Promise<{ tools: Tool[]; version?: string }> {
     const { tools: ownList } = await own.listTools();
+    const list = (key: string | undefined) => send<{ tools: Tool[] }>('tools/list', {}, key);
     try {
-      if ((await probeService(url, directory)) !== 'own') return { tools: ownList };
-      const list = (key: string | undefined) => send<{ tools: Tool[] }>('tools/list', {}, key);
       const { result: work, version } = await list(await journalKey());
       // An optional network service or key cannot disable the work journal.
       const all = await networkFiles
@@ -134,11 +130,13 @@ export async function runStdio(
   );
 
   // After an update, the agent still has the tools of the earlier version.
-  async function announceTools(version: string) {
-    const { tools } = known;
-    known = { tools, version };
-    const current = (await currentTools()).tools;
-    if (!isDeepStrictEqual(plain(current), plain(tools))) await server.sendToolListChanged();
+  async function announceTools() {
+    const { tools, version } = await currentTools();
+    // The next call tries again.
+    if (!version) return;
+    const changed = !isDeepStrictEqual(plain(tools), plain(known.tools));
+    known.version = version;
+    if (changed) await server.sendToolListChanged();
   }
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -152,15 +150,19 @@ export async function runStdio(
     try {
       const { result, version } = await call(request);
       if (known.tools && version && version !== known.version)
-        void announceTools(version).catch(() => {});
+        announcement ??= announceTools()
+          .catch(() => {})
+          .finally(() => {
+            announcement = undefined;
+          });
       return result;
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: (error as Error).message }] };
     }
   });
   await server.connect(new StdioServerTransport());
-  // Starts WID where no Windows service does it. A call that comes meanwhile waits for the same.
-  void recover(generation).catch(() => {});
+  // The agent does not wait for this. A call that needs WID meanwhile does.
+  void recover().catch(() => {});
 }
 
 // The tools of this version. They describe WID while the service is away, and check a prompt even

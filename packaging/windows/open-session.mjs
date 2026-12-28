@@ -39,7 +39,14 @@ async function open() {
 function refused(before, after, path) {
   if (!after) return [`${path} is gone`];
   const found = [];
-  if (after.type && after.type !== before.type) found.push(`${path} has another type`);
+  for (const name of ['type', 'format', 'pattern'])
+    if (after[name] && after[name] !== before[name]) found.push(`${path} has another ${name}`);
+  for (const name of ['maxLength', 'maximum', 'maxItems'])
+    if (after[name] < (before[name] ?? Infinity)) found.push(`${path} has a lower ${name}`);
+  for (const name of ['minLength', 'minimum', 'minItems'])
+    if (after[name] > (before[name] ?? -Infinity)) found.push(`${path} has a higher ${name}`);
+  if (after.additionalProperties === false && before.additionalProperties !== false)
+    found.push(`${path} refuses other inputs`);
   for (const value of (after.enum && before.enum) || [])
     if (!after.enum.includes(value)) found.push(`${path} refuses ${value}`);
   for (const name of after.required ?? [])

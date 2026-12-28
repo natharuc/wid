@@ -7,12 +7,16 @@ import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { recordSchema } from '../src/domain/work.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
 import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { createApp } from '../src/interface/http.js';
+import { makeMcp } from '../src/interface/mcp.js';
+import type { WorkGateway } from '../src/interface/views.js';
 
 test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost protection', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wid-http-test-'));
@@ -462,6 +466,37 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     );
     await store.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('an agent reads why WID refused an input, but nothing internal about a failure', async () => {
+  const gateway = {
+    record: async (input: unknown) => recordSchema.parse(input),
+    contexts: async () => {
+      throw new Error('unable to open database file C:\\private\\journal.sqlite');
+    },
+  } as unknown as WorkGateway;
+  const client = new Client({ name: 'test', version: '1' });
+  const [near, far] = InMemoryTransport.createLinkedPair();
+  await makeMcp(gateway, 'codex').connect(far);
+  await client.connect(near);
+  const refusal = async (name: string, input = {}) => {
+    const { isError, content } = await client.callTool({ name, arguments: input });
+    assert.equal(isError, true);
+    return (content as { text: string }[])[0].text;
+  };
+  try {
+    const input = { taskId: 1, kind: 'work_recorded', note: 'No work.', idempotencyKey: 'refused' };
+    assert.equal(
+      await refusal('wid_record_event', input),
+      'work: work_recorded requires a summary and evidence in work.',
+    );
+    assert.equal(
+      await refusal('wid_list_contexts'),
+      'Local operation failed. Check the configuration and try again.',
+    );
+  } finally {
+    await client.close();
   }
 });
 

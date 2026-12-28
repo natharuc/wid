@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -490,6 +490,83 @@ test('an agent sends nothing to another program that answers in place of the ser
   }
 });
 
+test(
+  'an agent proves WID again before it sends the network owner key',
+  { skip: process.platform !== 'win32' && 'The network files need Windows.' },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-owner-key-'));
+    const port = await unusedPort();
+    await new SettingsStore(directory).update((config) => ({ ...config, port }));
+    const key = new JournalKey(directory);
+    await key.provision();
+    await new NetworkFiles(directory).provisionAccessKey();
+    let trusted = true;
+    const received: unknown[] = [];
+    const stopService = await fakeService(
+      directory,
+      port,
+      (_call, { request }) => {
+        received.push(request.headers.authorization);
+        // Another program takes the port after the first answer.
+        trusted = false;
+        return { tools: [] };
+      },
+      (challenge) => key.prove(trusted ? challenge : 'old'),
+    );
+    let client: Client | undefined;
+    try {
+      client = (await connect(directory)).client;
+      await client.listTools();
+      assert.deepEqual(received, [`Bearer ${await key.read()}`]);
+    } finally {
+      await client?.close();
+      await stopService();
+      await rm(directory, { recursive: true });
+    }
+  },
+);
+
+test('a conversation that opens while an update replaces the files of WID starts', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-mixed-files-'));
+  const program = join(root, 'node_modules', `.wid-stdio-mixed-${process.pid}`);
+  const replaced = join(program, 'interface', 'mcp.js');
+  await cp(build, program, { recursive: true });
+  const complete = join(directory, 'mcp.js');
+  await copyFile(replaced, complete);
+  const start = () =>
+    connect(directory, [
+      join(program, 'cli.js'),
+      'mcp',
+      '--agent',
+      'codex',
+      '--data-dir',
+      directory,
+    ]);
+  const clients: Client[] = [];
+  try {
+    const port = await unusedPort();
+    await new SettingsStore(directory).update((config) => ({ ...config, port }));
+    // The files are what matters here, so nothing starts a server.
+    await setDesiredState(directory, 'stopped');
+    // The file of the earlier version, a file that is not complete, and none at all.
+    for (const content of ['export const makeMcp = 1;', 'export const', undefined]) {
+      if (content === undefined) await rm(replaced);
+      else await writeFile(replaced, content);
+      const opening = start();
+      await new Promise((done) => setTimeout(done, 700));
+      await copyFile(complete, replaced);
+      const { client } = await opening;
+      clients.push(client);
+      const { tools } = await client.listTools();
+      assert.ok(tools.some(({ name }) => name === 'wid_record_event'));
+    }
+  } finally {
+    for (const client of clients) await client.close();
+    await rm(program, { recursive: true, maxRetries: 10, retryDelay: 200 });
+    await rm(directory, { recursive: true });
+  }
+});
+
 test('an open conversation gets the tools and the rules of the version that an update installs', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wid-stdio-later-version-'));
   const port = await unusedPort();
@@ -505,11 +582,13 @@ test('an open conversation gets the tools and the rules of the version that an u
     '3.0.0': [tool('wid_get_task', { taskId: { type: 'integer' } }), tool('wid_plan_week')],
   };
   let version: keyof typeof versions = '1.0.0';
+  let lists = 0;
+  let listsFail = false;
   const stopService = await fakeService(directory, port, (call, { response }) => {
     response.setHeader('X-WID-Version', version);
-    return call.method === 'tools/list'
-      ? { tools: versions[version] }
-      : says({ version, received: call.params });
+    if (call.method === 'tools/call') return says({ version, received: call.params });
+    lists++;
+    return listsFail ? void response.destroy() : { tools: versions[version] };
   });
   let client: Client | undefined;
   try {
@@ -529,9 +608,16 @@ test('an open conversation gets the tools and the rules of the version that an u
     assert.equal(changes, 0);
 
     version = '2.0.0';
+    listsFail = true;
+    const before = lists;
     // This version refuses such an input. The installed one decides.
     const request = { name: 'wid_get_task', arguments: { taskId: 7, later: { input: true } } };
     assert.deepEqual(await call(request.name, request.arguments), { version, received: request });
+    await waitFor(async () => lists > before, 'The program did not look for new tools.');
+    listsFail = false;
+    assert.equal(changes, 0);
+    // The next call looks for them again.
+    await call('wid_get_task', { taskId: 7 });
     await waitFor(async () => changes === 1, 'The agent did not hear about the new tools.');
     assert.deepEqual(await names(), ['wid_get_task', 'wid_plan_week']);
     assert.deepEqual(await call('wid_plan_week', {}), {

@@ -28,6 +28,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - name: Check that no test wrote to the real home folder
+        shell: pwsh
+        run: |
+          foreach ($file in @('.codex\config.toml', '.claude.json', '.claude\CLAUDE.md')) {
+            if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE $file)) { throw "A test wrote to the real $file." }
+          }
       - run: npm run build
       - run: npm audit --audit-level=high
 

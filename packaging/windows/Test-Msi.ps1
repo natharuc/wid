@@ -68,7 +68,7 @@ $runtime = Join-Path $service[0].DirectoryName 'runtime\Wid.WindowsRuntime.exe'
 if (!(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'The native Windows runtime is missing.' }
 foreach ($program in @($service[0].FullName, $runtime)) {
     if ((Get-Item -LiteralPath $program).VersionInfo.FileVersion -notlike "$version.*") {
-        throw "$program needs the version of WID, or an update would keep the earlier one."
+        throw "$program needs the version of WID, because an update keeps a program of the same version."
     }
 }
 & (Join-Path $PSScriptRoot 'Test-PackagedServer.ps1') -InstallationDirectory $service[0].DirectoryName -Version $version

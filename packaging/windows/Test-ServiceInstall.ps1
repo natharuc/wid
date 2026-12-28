@@ -35,23 +35,32 @@ function Update-Wid([string] $file) {
             Start-Sleep -Milliseconds 250
             $result = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
         } while ($result -in @(267009,267011,267045))
-        if ($result -notin @(0,3010)) { throw "The update failed with exit code $result." }
+        if ($result -notin @(0,3010)) {
+            throw "The update failed with exit code $result. A branch with an earlier version than the published one needs the changes of main first."
+        }
     } finally { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
 }
 
-# For Windows Installer, the same files with another product code are the next version.
+# For Windows Installer, the same files with another product code are the next version. Its programs
+# say that they are older than the installed ones, and must still be there after the update.
 function New-NextPackage([string] $path) {
     Copy-Item -LiteralPath $package -Destination $path
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $database = $installer.OpenDatabase($path, 1)
-    $view = $database.OpenView("UPDATE Property SET Value='{$([guid]::NewGuid().ToString().ToUpperInvariant())}' WHERE Property='ProductCode'")
-    [void]$view.Execute()
-    [void]$view.Close()
+    foreach ($change in @(
+        "UPDATE Property SET Value='{$([guid]::NewGuid().ToString().ToUpperInvariant())}' WHERE Property='ProductCode'",
+        'UPDATE `File` SET `Version`=''0.0.0.1'' WHERE `Version` IS NOT NULL'
+    )) {
+        $view = $database.OpenView($change)
+        [void]$view.Execute()
+        [void]$view.Close()
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+    }
     $summary = $database.SummaryInformation(1)
     $summary.Property(9) = "{$([guid]::NewGuid().ToString().ToUpperInvariant())}"
     [void]$summary.Persist()
     [void]$database.Commit()
-    foreach ($object in @($summary, $view, $database, $installer)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    foreach ($object in @($summary, $database, $installer)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
 }
 
 # Uses the command that WID wrote for Claude Code, like the agent does.
@@ -73,12 +82,16 @@ function Read-AgentSession($session) {
     return $line | ConvertFrom-Json
 }
 
+# Windows Installer keeps a program of the same version, also when another build made it.
 function Read-Files([string] $folder) {
     $folder = (Resolve-Path -LiteralPath $folder).ProviderPath
-    foreach ($part in @('app', 'runtime')) {
-        foreach ($file in [IO.Directory]::EnumerateFiles((Join-Path $folder $part), '*', 'AllDirectories')) {
-            "$($file.Substring($folder.Length)) $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file))))"
+    foreach ($file in [IO.Directory]::EnumerateFiles($folder, '*', 'AllDirectories')) {
+        $identity = if ($file.EndsWith('.exe')) {
+            [Diagnostics.FileVersionInfo]::GetVersionInfo($file).FileVersion
+        } else {
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($file)))
         }
+        "$($file.Substring($folder.Length)) $identity"
     }
 }
 
