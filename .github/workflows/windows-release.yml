@@ -6,12 +6,17 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      npm_tag:
+        description: Only publish the npm package of this release, for example v0.13.0
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.npm_tag }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -92,3 +97,24 @@ jobs:
         run: |
           gh release create $env:WID_RELEASE_TAG --verify-tag --generate-notes --repo $env:GITHUB_REPOSITORY ./artifacts/windows/wid-windows-x64.msi ./artifacts/windows/wid.tgz ./packaging/windows/wid-publisher.cer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # npm trusts this workflow file in this repository, so there is no npm token.
+  npm:
+    if: ${{ !cancelled() && (needs.release.result == 'success' || inputs.npm_tag) }}
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - name: Publish the package file of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.npm_tag || github.ref_name }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern wid.tgz
+          npm publish ./wid.tgz
