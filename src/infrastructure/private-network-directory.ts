@@ -48,12 +48,12 @@ export class PrivateNetworkDirectory {
     return this.verification;
   }
 
-  async create() {
-    await this.checkWindowsPermissions(true);
+  async create(signal?: AbortSignal) {
+    await this.checkWindowsPermissions(true, signal);
     this.verification = Promise.resolve();
   }
 
-  private async checkWindowsPermissions(create = false) {
+  private async checkWindowsPermissions(create = false, signal?: AbortSignal) {
     if (process.platform !== 'win32') throw new Error('Network snapshots require Windows.');
     const nativeRuntime = windowsRuntimeExecutable();
     if (nativeRuntime) {
@@ -61,7 +61,7 @@ export class PrivateNetworkDirectory {
         await runWindowsRuntime(
           nativeRuntime,
           [create ? 'create-private-directory' : 'verify-private-directory', this.path],
-          { timeout: 10_000 },
+          { timeout: 10_000, signal },
         );
       } catch (error) {
         throw new Error('Could not verify owner-only storage for network snapshots.', { cause: error });
@@ -108,7 +108,8 @@ if ($rule.IdentityReference.Value -ne $sid.Value -or $rule.AccessControlType -ne
           '-EncodedCommand',
           Buffer.from(script, 'utf16le').toString('base64'),
         ],
-        { windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 },
+        // PowerShell can need more than 10 seconds to start on a busy computer.
+        { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024, signal },
       );
     } catch (error) {
       throw new Error('Could not verify owner-only storage for network snapshots.', {

@@ -70,7 +70,7 @@ if (Test-Path -LiteralPath $fixture) { throw 'Fixture cleanup incomplete.' }`;
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   await run(powerShell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
     windowsHide: true,
-    timeout: 5_000,
+    timeout: 30_000,
   });
 }
 
@@ -104,7 +104,7 @@ test(
 
 test(
   'private Windows storage restricts access, preserves state and prunes only owned snapshots',
-  { skip: !windows, timeout: 30_000 },
+  { skip: !windows, timeout: 120_000 },
   async () => {
     const directory = await mkdtemp(join(resolve('node_modules'), '.wid-network-storage-test-'));
     try {
@@ -165,6 +165,19 @@ test(
     }
   },
 );
+
+test('stopping WID ends the check of the private storage at once', { skip: !windows }, async () => {
+  const directory = await mkdtemp(join(resolve('node_modules'), '.wid-network-storage-test-'));
+  try {
+    const stopping = new AbortController();
+    const setup = new NetworkFiles(directory).provisionAccessKey(stopping.signal);
+    stopping.abort();
+    await assert.rejects(setup, (error: Error) => (error.cause as Error).name === 'AbortError');
+    assert.deepEqual(await readdir(directory), []);
+  } finally {
+    await removeFixture(directory);
+  }
+});
 
 test(
   'collector observes only the approved fixture over IPv4 and IPv6 TCP and UDP',

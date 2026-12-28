@@ -213,7 +213,7 @@ if (Test-Path -LiteralPath $fixture) { throw 'MCP fixture cleanup incomplete.' }
     ],
     {
       windowsHide: true,
-      timeout: 5000,
+      timeout: 30_000,
     },
   );
 }

@@ -37,9 +37,9 @@ export class NetworkFiles implements NetworkSnapshotStore {
     return key;
   }
 
-  async provisionAccessKey() {
+  async provisionAccessKey(signal?: AbortSignal) {
     await mkdir(this.dataDirectory, { recursive: true });
-    await this.directory.create();
+    await this.directory.create(signal);
     const existing = await this.getAccessKey();
     if (existing) return existing;
     const key = randomBytes(32).toString('base64url');

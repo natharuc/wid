@@ -239,7 +239,7 @@ ${script}
         '-Command',
         '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); & ([ScriptBlock]::Create([Console]::In.ReadToEnd()))',
       ],
-      { windowsHide: true, timeout: 15_000, maxBuffer: 262_144, encoding: 'utf8' },
+      { windowsHide: true, timeout: 60_000, maxBuffer: 262_144, encoding: 'utf8' },
     );
     shell.child.stdin?.end(harness, 'utf8');
     const response = await shell;

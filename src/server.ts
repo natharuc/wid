@@ -100,6 +100,7 @@ export async function runServer(directory: string) {
       onError: (error) => void log.write('ai_history_read_failed', diagnosticError(error)),
     });
     let closing = false;
+    const stopping = new AbortController();
     let networkSetup: Promise<void> | undefined;
     // Reported once, because the setup runs again every minute.
     let telemetryProblems: string[] = [];
@@ -152,7 +153,7 @@ export async function runServer(directory: string) {
     const initializeNetwork = () => {
       if (!windows) return Promise.resolve();
       networkSetup ??= networkFiles
-        .provisionAccessKey()
+        .provisionAccessKey(stopping.signal)
         .then(() => {
           if (!closing) network.start();
         })
@@ -165,6 +166,7 @@ export async function runServer(directory: string) {
     const close = async (reason: string) => {
       if (closing) return;
       closing = true;
+      stopping.abort();
       clearInterval(agentTimer);
       clearInterval(backupTimer);
       await log.write('backend_stopping', { reason });
