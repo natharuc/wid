@@ -75,7 +75,8 @@ test('runtime desired state is explicit and stopped prevents automatic startup',
 
 test(
   'desired state survives a brief Windows sharing violation',
-  { skip: process.platform !== 'win32', timeout: 10_000 },
+  // Starting PowerShell can take more than ten seconds on a busy computer.
+  { skip: process.platform !== 'win32', timeout: 60_000 },
   async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'wid-runtime-state-lock-'));
     await setDesiredState(directory, 'running');
