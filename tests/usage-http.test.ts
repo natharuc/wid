@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { localDay } from '../src/domain/time.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
@@ -93,6 +94,7 @@ test('usage and exposures over HTTP require consent, link to tasks and accept re
   });
   const app = createApp({
     work,
+    messages: new TaskMessages(store),
     settings,
     agents: new AgentManager(settings, '/wid/cli.js', home),
     webPath: directory,

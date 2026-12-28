@@ -1,8 +1,9 @@
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { TaskMessages } from './application/task-messages.js';
 import { WorkService } from './application/work-service.js';
-import type { WorkStore } from './application/ports.js';
+import type { Journal } from './application/ports.js';
 import {
   dismissJournalRecovery,
   JournalBackups,
@@ -67,7 +68,7 @@ export async function runServer(directory: string) {
     () => risk.prune(),
     detectNetworkApplications,
   );
-  let journal: WorkStore | undefined;
+  let journal: Journal | undefined;
   await log.write('backend_starting', { version: VERSION });
   const stopWatchdog = watchEventLoop(directory);
   try {
@@ -92,7 +93,9 @@ export async function runServer(directory: string) {
     const backups = new JournalBackups(directory, store);
     const backUp = () =>
       backups.run().catch((error) => log.write('journal_backup_failed', diagnosticError(error)));
+    const stopping = new AbortController();
     const work = new WorkService(store, undefined, async () => (await settings.read()).timezone);
+    const messages = new TaskMessages(store, stopping.signal);
     const aiHistory = new AiHistory({
       directory,
       enabled: async () => (await settings.read()).aiHistory,
@@ -100,7 +103,6 @@ export async function runServer(directory: string) {
       onError: (error) => void log.write('ai_history_read_failed', diagnosticError(error)),
     });
     let closing = false;
-    const stopping = new AbortController();
     let networkSetup: Promise<void> | undefined;
     // Reported once, because the setup runs again every minute.
     let telemetryProblems: string[] = [];
@@ -173,8 +175,9 @@ export async function runServer(directory: string) {
       const drained = new Promise<void>((done, reject) =>
         server.close((error) => (error ? reject(error) : done())),
       );
-      server.closeIdleConnections();
-      await drained;
+      // An answer that was still open leaves its connection behind, which would hold the end back.
+      const idle = setInterval(() => server.closeIdleConnections(), 100);
+      await drained.finally(() => clearInterval(idle));
       await networkSetup?.catch(() => {});
       await agentSetup;
       await network.close();
@@ -211,6 +214,7 @@ export async function runServer(directory: string) {
         dismiss: () => dismissJournalRecovery(directory),
       },
       work,
+      messages,
       settings,
       agents,
       aiHistory,

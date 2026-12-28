@@ -29,7 +29,10 @@ export function TaskLine({ task, timezone }: { task: TaskListItem; timezone: str
             <p className="line-clamp-2 max-w-prose break-words">{task.latest.summary}</p>
           </div>
         )}
-        {place.length > 0 && <p className="text-xs text-base-content/70">{place.join(' / ')}</p>}
+        <p className="text-xs text-base-content/70">
+          #{task.id}
+          {place.length > 0 && ` · ${place.join(' / ')}`}
+        </p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
         <StatusBadge status={task.status} />

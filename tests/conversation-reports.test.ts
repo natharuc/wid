@@ -10,6 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ConversationReports } from '../src/application/conversation-reports.js';
 import type { ConversationHistory } from '../src/application/ports.js';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import {
   noUsage,
@@ -18,6 +19,7 @@ import {
   type UsageRow,
 } from '../src/domain/ai-history.js';
 import { conversationUsage, usageRange, usageReport } from '../src/domain/ai-history-report.js';
+import type { Identifier } from '../src/domain/identifier.js';
 import { localDay, shiftDay } from '../src/domain/time.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import type { AiHistory } from '../src/infrastructure/ai-history.js';
@@ -57,7 +59,7 @@ class SyntheticHistory implements ConversationHistory {
   lastReadAt: string | null = new Date().toISOString();
   failed = false;
   refreshed = 0;
-  readonly links = new Map<string, string[]>();
+  readonly links = new Map<string, Identifier[]>();
   constructor(readonly rows: UsageRow[]) {}
 
   async status() {
@@ -103,17 +105,18 @@ async function journal(t: TestContext) {
         { agent: 'codex', ...(sessionId ? { sessionId } : {}) },
       )
     ).task;
-  return { directory, work, create };
+  return { directory, store, work, create };
 }
 
 async function service(t: TestContext, rows: UsageRow[]) {
-  const { directory, work, create } = await journal(t);
+  const { directory, store, work, create } = await journal(t);
   const history = new SyntheticHistory(rows);
   const settings = new SettingsStore(directory);
   const key = new JournalKey(directory);
   const headers = { Authorization: `Bearer ${await key.provision()}` };
   const app = createApp({
     work,
+    messages: new TaskMessages(store),
     settings,
     agents: new AgentManager(settings, '/wid/cli.js', directory),
     webPath: directory,

@@ -1,3 +1,4 @@
+import { identifierSchema } from '../domain/identifier.js';
 import {
   fields,
   items,
@@ -11,10 +12,10 @@ import {
 const writingTool = /(?:^|[^a-z])wid_(?:record_event|create_task|estimate_day)$/;
 export const writesToWid = (tool: unknown) => writingTool.test(text(tool) ?? '');
 
-const identifier = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+// Links are kept as text, because tasks from before 0.14 also have a GUID.
 const identified = (value: unknown) => {
-  const id = text(value);
-  return id && identifier.test(id) ? id.toLowerCase() : undefined;
+  const id = identifierSchema.safeParse(value).data;
+  return id === undefined ? undefined : String(id);
 };
 const decoded = (value: unknown) =>
   (typeof value === 'string' ? parse(value) : fields(value)) ?? {};
@@ -24,7 +25,9 @@ const namedTask = (input: unknown) => identified(decoded(input).taskId);
 function createdTask(output: unknown) {
   const content = items(output).map((part) => text(part.text) ?? text(part.value));
   const result = decoded(text(output) ?? content.find(Boolean));
-  return identified(fields(result.task).id) ?? identified(result.id);
+  // Another program can also answer with a number of its own at this place.
+  const earlier = typeof result.id === 'string' && result.id.includes('-') && result.id;
+  return identified(fields(result.task).id) ?? (earlier ? identified(earlier) : undefined);
 }
 export const taskOf = (input: unknown, output: unknown) => namedTask(input) ?? createdTask(output);
 

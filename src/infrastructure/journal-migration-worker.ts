@@ -2,10 +2,9 @@ import { createHash } from 'node:crypto';
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
-import type { CommandResult, WorkEvent } from '../domain/work.js';
 import { migrate, openDatabase } from './database.js';
-import { hydrate, type StoredTask } from './journal-records.js';
-import { SqliteWorkStore, type StoredCommand } from './sqlite-work-store.js';
+import { SqliteWorkStore } from './sqlite-work-store.js';
+import { SqlWorkStore } from './work-store.js';
 
 const { source, workspace, target } = workerData as {
   source: string;
@@ -37,24 +36,11 @@ async function readPrevious() {
   const database = await openDatabase(copy);
   try {
     await migrate(database);
-    const tasks = await database.query<{ document: StoredTask }>(
-      "SELECT document FROM wid_tasks ORDER BY document->>'createdAt', id",
-    );
-    const events = await database.query<{ document: WorkEvent }>(
-      'SELECT document FROM wid_events ORDER BY sequence',
-    );
-    const commands = await database.query<
-      Omit<StoredCommand, 'result'> & { result: { task: StoredTask; event: WorkEvent } }
-    >('SELECT source,key,fingerprint,result FROM wid_commands WHERE result IS NOT NULL');
+    const store = new SqlWorkStore(database);
     return {
-      tasks: tasks.rows.map((row) => hydrate(row.document)),
-      events: events.rows.map((row) => row.document),
-      commands: commands.rows.map(({ source, key, fingerprint, result }) => ({
-        source,
-        key,
-        fingerprint,
-        result: { ...result, task: hydrate(result.task) } satisfies CommandResult,
-      })),
+      tasks: await store.tasks(),
+      events: await store.events(),
+      commands: await store.commands(),
     };
   } finally {
     await database.close();

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { identifierSchema } from './identifier.js';
 import { calendarDaySchema } from './work-evidence.js';
 
 const safeLabel = z
@@ -26,7 +27,7 @@ export const usageRecordSchema = z
     source: safeLabel,
     definition: safeLabel,
     model: safeLabel.optional(),
-    taskId: z.uuid().optional(),
+    taskId: identifierSchema.optional(),
     requests: counter.nullable(),
     inputTokens: counter.nullable(),
     outputTokens: counter.nullable(),

@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import type { Identifier } from '../domain/identifier.js';
 import {
   createSchema,
   addReferences,
@@ -44,7 +45,7 @@ export interface TaskListItem extends Task {
 }
 
 // The journal is searched, exported and read by agents, so a credential must never enter it.
-function refuseCredentials(record: unknown) {
+export function refuseCredentials(record: unknown) {
   const found = detectCredentials(JSON.stringify(record));
   if (found.length)
     throw new WorkError(
@@ -73,8 +74,7 @@ export class WorkService {
         this.validateTime(occurredAt, now);
         if (data.work)
           validateWorkEvidence(data.work, [], now, await this.timezone(), data.occurredAt);
-        const task: Task = {
-          id: randomUUID(),
+        const task = await unit.addTask({
           title: data.title,
           context: data.context ?? DEFAULT_CONTEXT,
           company: data.company,
@@ -83,9 +83,8 @@ export class WorkService {
           status: 'planned',
           createdAt: now,
           updatedAt: now,
-        };
-        const event: WorkEvent = {
-          id: randomUUID(),
+        });
+        const event = await unit.append({
           taskId: task.id,
           kind: 'planned',
           note: data.note ?? data.title,
@@ -94,9 +93,7 @@ export class WorkService {
           recordedAt: now,
           context: task.context,
           ...(data.work ? { work: data.work } : {}),
-        };
-        await unit.saveTask(task, true);
-        await unit.append(event);
+        });
         return { task, event };
       },
     );
@@ -123,8 +120,9 @@ export class WorkService {
             await this.timezone(),
             data.occurredAt,
           );
-        if (data.correctsEventId) {
-          const original = await unit.event(data.correctsEventId);
+        let original: WorkEvent | undefined;
+        if (data.correctsEventId !== undefined) {
+          original = await unit.event(data.correctsEventId);
           if (!original || original.taskId !== task.id)
             throw new WorkError('The corrected event must belong to the task.');
           // Corrections are append-only annotations and replacement effort, never silent status rewrites.
@@ -144,8 +142,7 @@ export class WorkService {
           task.references = addReferences(task.references, data.references!);
         }
         task.updatedAt = now;
-        const event: WorkEvent = {
-          id: randomUUID(),
+        const event = await unit.append({
           taskId: task.id,
           kind: data.kind,
           note: data.note,
@@ -153,7 +150,7 @@ export class WorkService {
           occurredAt,
           recordedAt: now,
           effort: data.effort,
-          correctsEventId: data.correctsEventId,
+          correctsEventId: original?.id,
           ...(data.kind === 'context_changed' ? { context: task.context, previousContext } : {}),
           ...(data.kind === 'references_added' ? { references: data.references } : {}),
           ...(data.kind === 'historical_note'
@@ -162,8 +159,7 @@ export class WorkService {
           ...(data.work
             ? { work: data.work, references: data.references, context: task.context }
             : {}),
-        };
-        await unit.append(event);
+        });
         await unit.saveTask(task);
         return { task, event };
       },
@@ -187,7 +183,7 @@ export class WorkService {
     return this.store.lastRecords();
   }
   // The complete record behind a summarized fact.
-  async event(id: string) {
+  async event(id: Identifier) {
     const event = await this.store.event(id);
     if (!event) throw new WorkError('Record not found.', 404);
     return event;
@@ -195,20 +191,23 @@ export class WorkService {
   // The tasks of each conversation. `linked` adds those that its own file names.
   async sessionTasks(
     sessionIds: readonly string[],
-    linked: ReadonlyMap<string, readonly string[]> = new Map(),
+    linked: ReadonlyMap<string, readonly Identifier[]> = new Map(),
   ) {
-    const pairs = [
+    const pairs: { sessionId: string; taskId: Identifier }[] = [
       ...(await this.store.sessionTasks([...new Set(sessionIds)])),
       ...[...linked].flatMap(([sessionId, taskIds]) =>
         taskIds.map((taskId) => ({ sessionId, taskId })),
       ),
     ];
-    const tasks = new Map(
-      (await this.store.tasksById([...new Set(pairs.map(({ taskId }) => taskId))])).map(
-        ({ id, title }) => [id, { id, title }],
-      ),
-    );
-    const found = new Map<string, { id: string; title: string }[]>();
+    // A conversation can name one task by its number and by its earlier GUID.
+    const tasks = new Map<Identifier, Pick<Task, 'id' | 'title'>>();
+    const named = [...new Set(pairs.map(({ taskId }) => taskId))];
+    for (const { id, guid, title } of await this.store.tasksById(named)) {
+      const task = { id, title };
+      tasks.set(id, task);
+      if (guid) tasks.set(guid, task);
+    }
+    const found = new Map<string, Pick<Task, 'id' | 'title'>[]>();
     for (const { sessionId, taskId } of pairs) {
       const task = tasks.get(taskId);
       const known = found.get(sessionId) ?? [];
@@ -216,11 +215,11 @@ export class WorkService {
     }
     return found;
   }
-  async detail(id: string, timezone: string, context?: string) {
+  async detail(id: Identifier, timezone: string, context?: string) {
     const task = await this.store.task(id);
     if (!task || (context && contextKey(task.context) !== contextKey(context)))
       throw new WorkError(context ? 'Task not found in this context.' : 'Task not found.', 404);
-    return taskReport(task, await this.store.events(id), timezone);
+    return taskReport(task, await this.store.events(task.id), timezone);
   }
   async day(day: string, context?: string) {
     const timezone = await this.timezone();

@@ -14,6 +14,8 @@ import {
 } from '../domain/ai-history-report.js';
 import type { HistoryAgent } from '../domain/ai-history.js';
 import { conversationId } from '../domain/conversation-id.js';
+import { identifierSchema, type Identifier } from '../domain/identifier.js';
+import type { Task } from '../domain/work.js';
 import { localDay } from '../domain/time.js';
 import type { HistoryProgress } from './ai-history-pass.js';
 import { AiHistoryStore } from './ai-history-store.js';
@@ -222,21 +224,25 @@ export class AiHistory {
   }
 
   // The conversations with these recorded IDs, and those that recorded something on the task.
-  async conversations(recorded: Iterable<string>, taskId?: string): Promise<ConversationUsage[]> {
+  async conversations(
+    recorded: Iterable<string>,
+    task?: Pick<Task, 'id' | 'guid'>,
+  ): Promise<ConversationUsage[]> {
     const wanted = new Set([...recorded].map(conversationId));
     const rows = await this.ask((store) => {
       const named = store.sessions().filter((session) => wanted.has(conversationId(session)));
-      return store.sessionUsage([...named, ...(taskId ? store.taskSessions(taskId) : [])]);
+      const names = task ? [String(task.id), ...(task.guid ? [task.guid] : [])] : [];
+      return store.sessionUsage([...named, ...store.taskSessions(names)]);
     });
     return conversationUsage(rows ?? []);
   }
 
   // The tasks on which each conversation recorded something, as its own files show it.
-  async linkedTasks(sessions: readonly string[]): Promise<Map<string, string[]>> {
+  async linkedTasks(sessions: readonly string[]): Promise<Map<string, Identifier[]>> {
     const links = sessions.length ? await this.ask((store) => store.links(sessions)) : undefined;
-    const tasks = new Map<string, string[]>();
+    const tasks = new Map<string, Identifier[]>();
     for (const { session, task } of links ?? [])
-      tasks.set(session, [...(tasks.get(session) ?? []), task]);
+      tasks.set(session, [...(tasks.get(session) ?? []), identifierSchema.parse(task)]);
     return tasks;
   }
 

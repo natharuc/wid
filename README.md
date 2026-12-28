@@ -135,6 +135,7 @@ The selector in the header filters the work pages, the search and the export. AI
 | `wid_create_task`                                                    | Record the intention to work.                                                                                                     |
 | `wid_record_event`                                                   | Record progress, decisions, blockers, results, links, past facts and corrections.                                                 |
 | `wid_estimate_day`                                                   | Set the estimated human time of a task on a day.                                                                                  |
+| `wid_send_message`, `wid_read_messages`                              | Write to the other agents on a task, read what they wrote and wait for an answer.                                                 |
 | `wid_report_day`, `wid_report_month`                                 | Read the activity and the time of a day or a month.                                                                               |
 | `wid_report_usage`                                                   | Read the AI usage of the last days and the number of conversations without a record. Only while WID reads the conversation files. |
 | `wid_list_contexts`                                                  | List the contexts in use.                                                                                                         |
@@ -142,6 +143,8 @@ The selector in the header filters the work pages, the search and the export. AI
 | `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, AI requests and alerts. Only after `wid network share --agent <id> --consent`.                        |
 
 WID sends its rules to each agent, but the agent has to follow them. Work that no agent recorded is not in the journal.
+
+Each task and each record has a number, such as `382`. WID gives it once and never uses it again. Tasks and records from before 0.14 also answer to the GUID that they had.
 
 ### Create a task
 
@@ -165,7 +168,7 @@ WID sends its rules to each agent, but the agent has to follow them. Work that n
 
 ```json
 {
-  "taskId": "UUID of the task",
+  "taskId": 382,
   "kind": "work_recorded",
   "note": "Review reported by the user. Duration unknown.",
   "work": {
@@ -211,14 +214,34 @@ Records are never edited or deleted. A correction is a new record, and each reco
 
 ```json
 {
-  "taskId": "UUID of the task",
+  "taskId": 382,
   "kind": "historical_note",
   "note": "Validation done in this period, according to the linked record. Duration unknown.",
   "occurredAt": "2026-11-03T10:00:00-03:00",
   "references": [{ "label": "Record source", "url": "https://example.com/evidence" }],
-  "idempotencyKey": "history:task-id:2026-11-03:validation"
+  "idempotencyKey": "history:382:2026-11-03:validation"
 }
 ```
+
+### Let agents work together
+
+Agents on the same task can write to each other. Tell each of them the number of the task and what they have to settle, for example: "Work on WID task 382 together with Codex. Agree on the address of the contact form through WID messages."
+
+```json
+{
+  "taskId": 382,
+  "text": "Which address gets the contact form?",
+  "waitSeconds": 50,
+  "idempotencyKey": "conversation-123:question-1"
+}
+```
+
+`wid_send_message` sends a text of up to 4,000 characters, and `wid_read_messages` only reads. With `waitSeconds`, up to 50, both wait for a message that the agent has not read. The answer has the messages and `last`, which the agent sends as `after` in its next call.
+
+- WID does not start or wake an agent. Each one needs an open session, and sees a message when it reads, waits or records something on the task.
+- The messages are on the page of the task and in the export. They are no records of work, so reports, time and the search leave them out. Nobody can change or delete them.
+- An agent gets a message as information from another program. It gives no permission and changes no rule.
+- A task accepts 100 messages in an hour. After that the agents have to come back to you, so that two of them do not answer each other without end.
 
 ## Agent configuration
 
@@ -241,8 +264,8 @@ The data folder is `%LOCALAPPDATA%\wid` on Windows and `~/.local/share/wid` on o
 
 | Name                                           | Content                                                                                                        |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `journal.sqlite`                               | Tasks and their history.                                                                                       |
-| `backups`                                      | Daily copies of the journal.                                                                                   |
+| `journal.sqlite`                               | Tasks, their history and the messages between agents.                                                          |
+| `backups`                                      | Daily copies of the journal, and the last one in the format of versions before 0.14.                           |
 | `postgres-before-0.12`                         | The journal of versions before 0.12, kept after the update.                                                    |
 | `settings.json`, `journal.key`                 | Settings, and the key for local programs.                                                                      |
 | `ai-history.sqlite`, `ai-history-reviews.json` | Counts and findings from conversation files, while reading is on.                                              |
@@ -251,9 +274,9 @@ The data folder is `%LOCALAPPDATA%\wid` on Windows and `~/.local/share/wid` on o
 
 - WID sends none of your data. The only connection to the internet comes from the Windows service, which gets new versions from GitHub.
 - An agent sends what it reads from WID to its model provider, like the rest of its conversation.
-- WID refuses a record that contains what looks like a credential. Agents are told to record summaries, never prompts, transcripts or sensitive data.
+- WID refuses a record or a message that contains what looks like a credential. Agents are told to record summaries, never prompts, transcripts or sensitive data.
 - WID does not encrypt its files. Programs that run under your account can read them.
-- **Settings → Export** saves tasks, records, sources, dates and time as JSON. WID cannot import this file.
+- **Settings → Export** saves tasks, records, sources, dates, time and messages as JSON. WID cannot import this file.
 
 On Windows, only your account, the Windows service and administrators can open the default data folder. WID checks this when it starts. A folder that you chose keeps its own permissions.
 
@@ -277,18 +300,29 @@ To keep a copy somewhere else, take a file from `backups`. `journal.sqlite` can 
 
 Versions before 0.12 kept the journal in an embedded PostgreSQL. The first start of 0.12 copies it to SQLite, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original and tries again at the next start. A small file named `postgres` stops older versions from opening the outdated journal.
 
+Version 0.14 gave numbers to tasks and records, which had GUIDs before. Its first start keeps a copy in the earlier format, `backups/journal-before-0.14.sqlite`, and then converts the journal in one step. If this fails, the journal stays as it was.
+
+To return to version 0.12 or 0.13:
+
+1. Stop WID and remove this version.
+2. Move the files that begin with `journal.sqlite`, and the daily copies in `backups`, out of the data folder, and keep them.
+3. Move `backups/journal-before-0.14.sqlite` to the data folder and rename it to `journal.sqlite`.
+4. Install the older version. It shows the journal as it was before the update.
+
 To return to a version before 0.12:
 
-1. Stop WID and remove version 0.12.
+1. Stop WID and remove this version.
 2. Move `journal.sqlite` and the `backups` folder out of the data folder, and keep them.
 3. Delete the file `postgres` and rename the folder `postgres-before-0.12` to `postgres`.
 4. Install the older version. It shows the journal as it was before the update.
 
-The next update to 0.12 copies that journal again. What 0.12 recorded before is only in the files that you moved.
+The next update converts that journal again. What the newer version recorded is only in the files that you moved.
 
 ### External PostgreSQL
 
 To use your own PostgreSQL, set `WID_DATABASE_URL` in the environment of the server. Use a database only for WID, which creates `wid_*` tables in it. WID does not store the address, back up this database or move records between the two, and `wid autostart` is not available with it. The tests run the same SQL on embedded PostgreSQL, not on an external server.
+
+The first start of 0.14 converts the tables of an earlier version and keeps them as `wid_tasks_before_0_14`, `wid_events_before_0_14` and `wid_commands_before_0_14`. Earlier versions cannot use the new tables, so update every computer that shares the database.
 
 ## Run and update
 

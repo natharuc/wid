@@ -8,6 +8,10 @@ import type { NetworkMcpGateway } from './network-mcp.js';
 import type { Source } from '../domain/work.js';
 import { promptProtectionAgent } from '../domain/content-alert.js';
 import { checkMcpPrompt } from './prompt-protection-hook.js';
+
+const requestTimeoutMs = 15_000;
+const waiting = ({ waitSeconds }: { waitSeconds: number }) => requestTimeoutMs + waitSeconds * 1000;
+
 export async function runStdio(
   directory: string,
   agent: AgentId,
@@ -31,7 +35,12 @@ export async function runStdio(
     await recovery;
   }
 
-  async function request(path: string, body?: unknown, networkKey?: string, timeoutMs = 15_000) {
+  async function request(
+    path: string,
+    body?: unknown,
+    networkKey?: string,
+    timeoutMs = requestTimeoutMs,
+  ) {
     const serialized = body === undefined ? undefined : JSON.stringify(body);
     const send = async () => {
       const key = networkKey ?? (await journalKey.read());
@@ -87,6 +96,15 @@ export async function runStdio(
       record: (input: unknown, source: Source) => request(`${workPath}/events`, { input, source }),
       tasks: (input) => request(`${workPath}/tasks${query(input)}`),
       task: (id, input) => request(`${workPath}/tasks/${id}${query(input)}`),
+      sendMessage: (input, source) =>
+        request(`${workPath}/messages`, { input, source }, undefined, waiting(input)),
+      readMessages: ({ taskId, ...input }) =>
+        request(
+          `${workPath}/tasks/${taskId}/messages${query(input)}`,
+          undefined,
+          undefined,
+          waiting(input),
+        ),
       search: (input) => request(`${workPath}/search${query(input)}`),
       day: (day, context) => request(`${workPath}/day/${day}${query({ context })}`),
       month: (month, context) => request(`${workPath}/month/${month}${query({ context })}`),

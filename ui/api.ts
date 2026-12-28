@@ -1,4 +1,5 @@
 import type { UnrecordedConversations } from '../src/application/conversation-reports';
+import type { MessagePage } from '../src/application/task-messages';
 import type { TaskListItem, WorkService } from '../src/application/work-service';
 import type { HistoryAgent } from '../src/domain/ai-history';
 import type { ConversationUsage, Exposure, UsageReport } from '../src/domain/ai-history-report';
@@ -47,6 +48,7 @@ export type SearchResults = Reply<'search'>;
 export type TaskDetail = Omit<Reply<'detail'>, 'digest'> & {
   digest: Digest[];
   conversations: ConversationUsage[];
+  messages: MessagePage;
   records: number;
   next: number | null;
 };

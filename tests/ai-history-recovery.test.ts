@@ -9,7 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { WorkStore } from '../src/application/ports.js';
+import type { Journal } from '../src/application/ports.js';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { conversationId } from '../src/domain/conversation-id.js';
 import { localDay } from '../src/domain/time.js';
@@ -89,6 +90,7 @@ async function computer(t: TestContext) {
       });
       const app = createApp({
         work,
+        messages: new TaskMessages(store),
         settings,
         agents: new AgentManager(settings, '/wid/cli.js', home),
         webPath: root,
@@ -402,7 +404,7 @@ const forms: ((id: string) => string)[] = [
 test('the task and the day find a conversation by every form of its ID', async (t) => {
   const { converse, start } = await computer(t);
   const { work, history, get, tool, change } = await start();
-  const tasks = new Map<string, { id: string; title: string }>();
+  const tasks = new Map<string, { id: number; title: string }>();
   const recorded = forms.map((form, index) => [uuid(index), form(uuid(index))]);
   // A person can start a conversation with an ID in upper case.
   recorded.push([uuid(80).toUpperCase(), `claude-${uuid(80)}`]);
@@ -437,7 +439,7 @@ test('both journals find the tasks of a conversation in the same way', async (t)
     await sqlite.close();
     await rm(directory, { recursive: true, force: true, maxRetries: 5 });
   });
-  for (const store of [sqlite, new SqlWorkStore(postgres)] satisfies WorkStore[]) {
+  for (const store of [sqlite, new SqlWorkStore(postgres)] satisfies Journal[]) {
     const work = new WorkService(store);
     const record = async (sessionId: string) =>
       (

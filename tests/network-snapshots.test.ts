@@ -8,6 +8,8 @@ import {
   type NetworkCollector,
   type NetworkSnapshotStore,
 } from '../src/application/network-snapshots.js';
+import type { Journal } from '../src/application/ports.js';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import { SettingsStore } from '../src/infrastructure/settings.js';
@@ -355,9 +357,11 @@ test(
       undefined,
       async () => suggestions,
     );
-    const unrelatedJournalCall = async () => {
-      throw new Error('Unexpected journal access');
-    };
+    const unrelatedJournal = new Proxy({} as Journal, {
+      get: () => async () => {
+        throw new Error('Unexpected journal access');
+      },
+    });
     const settings = new SettingsStore('unused-network-fixture-path');
     let now = Date.parse('2026-12-09T14:00:00.000Z');
     let peerOwned = false;
@@ -370,22 +374,8 @@ test(
       () => now,
     );
     const app = createApp({
-      work: new WorkService({
-        command: unrelatedJournalCall,
-        tasks: unrelatedJournalCall,
-        tasksById: unrelatedJournalCall,
-        sessionTasks: unrelatedJournalCall,
-        event: unrelatedJournalCall,
-        lastRecords: unrelatedJournalCall,
-        statusCounts: unrelatedJournalCall,
-        activity: unrelatedJournalCall,
-        task: unrelatedJournalCall,
-        events: unrelatedJournalCall,
-        eventsBetween: unrelatedJournalCall,
-        search: unrelatedJournalCall,
-        revision: unrelatedJournalCall,
-        close: unrelatedJournalCall,
-      }),
+      work: new WorkService(unrelatedJournal),
+      messages: new TaskMessages(unrelatedJournal),
       settings,
       agents: new AgentManager(settings, 'unused-network-fixture-path'),
       webPath: 'unused-network-fixture-path',

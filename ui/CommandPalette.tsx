@@ -17,14 +17,16 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const { context, href } = useWorkContext();
   const navigate = useNavigate();
   const query = useDebounced(text.trim());
-  const ready = query.length >= 2;
+  const searchable = query.length >= 2;
+  // One digit is enough for the number of a task.
+  const ready = searchable || /^\d$/.test(query);
   const tasks = useResource<TaskList>(
     ready ? withQuery('tasks', { query, context, limit: 6 }) : undefined,
     undefined,
     { keep: true },
   );
   const records = useResource<SearchResults>(
-    ready ? withQuery('search', { query, context, limit: 6 }) : undefined,
+    searchable ? withQuery('search', { query, context, limit: 6 }) : undefined,
     undefined,
     { keep: true },
   );
@@ -58,7 +60,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
               <ListChecks size={16} aria-hidden="true" className="shrink-0 text-base-content/60" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{task.title}</span>
-                <span className="block truncate text-xs text-base-content/70">{task.context}</span>
+                <span className="block truncate text-xs text-base-content/70">
+                  #{task.id} · {task.context}
+                </span>
               </span>
               <StatusBadge status={task.status} />
             </>

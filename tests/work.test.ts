@@ -174,9 +174,9 @@ test('day and month total snapshots replace estimates, measured overlaps, runtim
     category: 'human_estimated' | 'human_measured' | 'agent_run' | 'wait',
     minutes: number,
     revision: number,
-    taskId = 'one',
+    taskId = 1,
   ): WorkEvent => ({
-    id: String(revision),
+    id: revision,
     taskId,
     kind: 'effort',
     source: identity,
@@ -191,7 +191,7 @@ test('day and month total snapshots replace estimates, measured overlaps, runtim
     event('human_measured', 30, 3),
     event('agent_run', 120, 4),
     event('wait', 90, 5),
-    event('human_estimated', 45, 6, 'two'),
+    event('human_estimated', 45, 6, 2),
   ];
   const day = summarize(events, '2026-11-25', 'America/Sao_Paulo');
   assert.equal(day.humanMinutes, 105);

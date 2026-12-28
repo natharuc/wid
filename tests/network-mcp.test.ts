@@ -33,6 +33,8 @@ const work: WorkGateway = {
   month: async () => ({}),
   contexts: async () => [],
   usage: async () => ({}),
+  sendMessage: async () => ({}),
+  readMessages: async () => ({}),
 };
 const networkTools = ['wid_ai_usage_report', 'wid_network_summary', 'wid_security_summary'];
 const emptyNetworkReport = () => networkMcpAggregate('network', 1, { snapshots: [], timezone });

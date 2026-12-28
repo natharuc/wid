@@ -5,6 +5,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import { AiHistory } from '../src/infrastructure/ai-history.js';
@@ -60,6 +61,7 @@ test('journal, agent and MCP routes require a verified browser or the local key'
   });
   const app = createApp({
     work: new WorkService(store),
+    messages: new TaskMessages(store),
     settings,
     agents: new AgentManager(settings, '/wid/cli.js', directory),
     aiHistory,

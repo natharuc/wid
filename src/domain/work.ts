@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { identifierSchema } from './identifier.js';
 import { localDay, monthDays } from './time.js';
 import { calendarDaySchema, structuredWorkSchema, type StructuredWork } from './work-evidence.js';
 import { eventDay, effectiveFactEvents } from './work-digest.js';
@@ -96,12 +97,12 @@ export const createSchema = z
   });
 export const recordSchema = z
   .object({
-    taskId: z.string().uuid(),
+    taskId: identifierSchema,
     kind: z.enum(eventKinds).exclude(['planned']),
     note: text,
     occurredAt: z.string().datetime({ offset: true }).optional(),
     effort: effortSchema.optional(),
-    correctsEventId: z.string().uuid().optional(),
+    correctsEventId: identifierSchema.optional(),
     idempotencyKey: z.string().min(1).max(200),
     context: contextSchema.optional(),
     references: z.array(referenceSchema).max(20).optional(),
@@ -200,7 +201,9 @@ export type CreateInput = z.input<typeof createSchema>;
 export type RecordInput = z.infer<typeof recordSchema>;
 export type Source = z.infer<typeof sourceSchema>;
 export interface Task {
-  id: string;
+  id: number;
+  // The earlier identifier of a task from before 0.14.
+  guid?: string;
   title: string;
   context: string;
   company: string;
@@ -220,20 +223,25 @@ export function addReferences(
   return [...links.values()];
 }
 export interface WorkEvent {
-  id: string;
-  taskId: string;
+  id: number;
+  // The earlier identifier of a record from before 0.14.
+  guid?: string;
+  taskId: number;
   kind: (typeof eventKinds)[number];
   note: string;
   source: Source;
   occurredAt: string;
   recordedAt: string;
   effort?: z.infer<typeof effortSchema>;
-  correctsEventId?: string;
+  correctsEventId?: number;
   context?: string;
   previousContext?: string;
   references?: Task['references'];
   work?: StructuredWork;
 }
+// The journal gives the number.
+export type NewTask = Omit<Task, 'id'>;
+export type NewEvent = Omit<WorkEvent, 'id'>;
 export interface CommandResult {
   task: Task;
   event: WorkEvent;
@@ -286,7 +294,7 @@ export function summarize(events: WorkEvent[], day: string, timezone: string) {
 
 function summarizeDay(
   daily: WorkEvent[],
-  replaced: ReadonlySet<string>,
+  replaced: ReadonlySet<number>,
   day: string,
   timezone: string,
 ) {
@@ -297,7 +305,7 @@ function summarizeDay(
       const prior = latest.get(key);
       if (!prior || event.recordedAt >= prior.recordedAt) latest.set(key, event);
     }
-  const taskMinutes = new Map<string, EffortMinutes>();
+  const taskMinutes = new Map<number, EffortMinutes>();
   for (const event of latest.values()) {
     const values = taskMinutes.get(event.taskId) ?? noMinutes();
     values[event.effort!.category] = event.effort!.minutes;

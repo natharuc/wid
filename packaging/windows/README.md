@@ -46,6 +46,10 @@ Start the signed MSI as the Windows account that owns the journal and accept Win
 
 Run the installed `runtime/node.exe app/dist/server/cli.js service-migrate-agents` as the journal owner to point existing WID MCP clients at the installed runtime. The command converts WID prompt protection hooks to MCP tool hooks in supported Codex and Claude Code versions. Reconnect the clients so they load the new executable and hook configuration. Codex may ask you to review the changed hook.
 
+## Updating from a version before 0.14
+
+The first start of 0.14 converts the journal to its new format. It keeps the earlier one in `backups/journal-before-0.14.sqlite` of the data directory. To return to an earlier version, follow [Journal, copies and recovery](../../README.md#journal-copies-and-recovery).
+
 ## Updating from a version before 0.12
 
 The first start of 0.12 copies the journal from the embedded PostgreSQL to `journal.sqlite`, compares every record and renames the original `postgres` folder to `postgres-before-0.12`. If the copy fails, WID continues with the original and tries again at the next start. The MSI does not install an older version over a newer one. To return to one, remove WID first and follow [Journal, copies and recovery](../../README.md#journal-copies-and-recovery).

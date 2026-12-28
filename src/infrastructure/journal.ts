@@ -2,12 +2,13 @@ import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from '
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { z } from 'zod';
-import type { WorkStore } from '../application/ports.js';
+import type { Journal } from '../application/ports.js';
 import { migrate, openDatabase } from './database.js';
+import { JournalDamageError } from './journal-schema.js';
 import { diagnosticError, type RuntimeLog } from './runtime-log.js';
 import { atomicWrite, readOptional } from './settings.js';
 import { isSqliteDamage } from './sqlite-damage.js';
-import { JournalDamageError, SqliteWorkStore } from './sqlite-work-store.js';
+import { SqliteWorkStore } from './sqlite-work-store.js';
 import { workerFile } from './worker-file.js';
 import { SqlWorkStore } from './work-store.js';
 
@@ -18,6 +19,8 @@ const retiredPostgresFolder = 'postgres-before-0.12';
 const migrationPrefix = 'journal-migration-';
 const restoringFile = `${journalFile}.restoring`;
 const migrationTimeoutMs = 180_000;
+// The name keeps it out of the daily copies, so nothing deletes it.
+const earlierFormatFile = 'journal-before-0.14.sqlite';
 const backupName = /^journal-(\d{4}-\d{2}-\d{2})\.sqlite$/;
 const retainedBackups = 7;
 const recoveryFile = 'journal-recovery.json';
@@ -121,7 +124,7 @@ export async function openJournal(
   directory: string,
   log: RuntimeLog,
   databaseUrl = process.env.WID_DATABASE_URL,
-): Promise<WorkStore> {
+): Promise<Journal> {
   if (databaseUrl) return openPostgres(directory, databaseUrl);
   await removeUnfinished(directory).catch((error) =>
     log.write('journal_unfinished_not_removed', diagnosticError(error)),
@@ -145,7 +148,7 @@ export async function openJournal(
   }
   await retirePostgres(directory, log);
   try {
-    return await openVerified(path);
+    return await openVerified(path, join(backupFolder(directory), earlierFormatFile));
   } catch (error) {
     if (!isDamage(error)) throw error;
     await log.write('journal_damaged', diagnosticError(error));
@@ -153,8 +156,8 @@ export async function openJournal(
   }
 }
 
-async function openVerified(path: string) {
-  const store = new SqliteWorkStore(path);
+async function openVerified(path: string, keepEarlierFormat?: string) {
+  const store = new SqliteWorkStore(path, keepEarlierFormat);
   try {
     store.verify();
     return store;
@@ -196,7 +199,9 @@ async function restoreBackup(directory: string, path: string, log: RuntimeLog) {
     await removeUnfinished(directory);
     await copyFile(join(backupFolder(directory), name), candidate);
     try {
-      await (await openVerified(candidate)).close();
+      const store = await openVerified(candidate);
+      store.skipNumbers();
+      await store.close();
     } catch (error) {
       if (!isDamage(error)) throw error;
       await log.write('journal_backup_damaged', { name, ...diagnosticError(error) });
@@ -228,7 +233,7 @@ export class JournalBackups {
   private revision = -1;
   constructor(
     private readonly directory: string,
-    private readonly store: WorkStore,
+    private readonly store: Journal,
   ) {}
   async run(now = new Date()) {
     if (!(this.store instanceof SqliteWorkStore)) return false;

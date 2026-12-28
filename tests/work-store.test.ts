@@ -16,7 +16,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { WorkStore } from '../src/application/ports.js';
+import type { Journal } from '../src/application/ports.js';
 import { WorkService } from '../src/application/work-service.js';
 import { migrate, openDatabase } from '../src/infrastructure/database.js';
 import {
@@ -28,11 +28,12 @@ import {
 import { RuntimeLog } from '../src/infrastructure/runtime-log.js';
 import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
 import { SqlWorkStore } from '../src/infrastructure/work-store.js';
+import { version1, writeVersion1Postgres } from './journal-version-1.js';
 
 const timezone = 'America/Sao_Paulo';
 const identity = { agent: 'codex', sessionId: 'session-one' };
 let now = '2026-11-25T15:00:00.000Z';
-const service = (store: WorkStore) =>
+const service = (store: Journal) =>
   new WorkService(
     store,
     () => now,
@@ -44,7 +45,7 @@ async function temporary(t: TestContext) {
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5 }));
   return directory;
 }
-const engines: Record<string, (t: TestContext) => Promise<WorkStore>> = {
+const engines: Record<string, (t: TestContext) => Promise<Journal>> = {
   SQLite: async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'wid-store-'));
     const store = new SqliteWorkStore(join(directory, 'journal.sqlite'));
@@ -143,7 +144,7 @@ for (const [engine, open] of Object.entries(engines)) {
     assert.equal(await store.revision(), 7);
 
     const day = (value: string) => ({ firstDay: value, lastDay: value, timezone });
-    const ids = (events: { id: string }[]) => events.map((event) => event.id);
+    const ids = (events: { id: number }[]) => events.map((event) => event.id);
     assert.deepEqual(ids(await store.eventsBetween(day('2026-11-20'))), [late.id]);
     assert.deepEqual(ids(await store.eventsBetween(day('2026-11-21'))), []);
     // The replaced fact brings its correction, and the correction brings its original.
@@ -269,7 +270,7 @@ test('a long SQLite journal accepts changes to its oldest tasks and keeps the se
   const store = await engines.SQLite!(t);
   const work = service(store);
   now = '2026-11-25T15:00:00.000Z';
-  const ids: string[] = [];
+  const ids: number[] = [];
   for (let index = 0; index < 60; index += 1) {
     const title = `Task number${index} oldword${index}`;
     const { task } = await work.create(
@@ -316,28 +317,20 @@ test('recorded events cannot be edited or removed from the journal file', async 
 test('an embedded PostgreSQL journal moves to SQLite with every record and stays as a copy', async (t) => {
   const directory = await temporary(t);
   const database = await openDatabase(join(directory, 'postgres'));
-  await migrate(database);
-  const before = new SqlWorkStore(database);
-  const work = service(before);
-  const input = { title: 'Earlier journal', context: 'Research', idempotencyKey: 'earlier' };
-  const created = await work.create(input, identity);
-  await work.record(
-    { taskId: created.task.id, kind: 'started', note: 'Begun', idempotencyKey: 'begin' },
-    identity,
-  );
-  const expected = await work.snapshot();
-  await before.close();
+  await writeVersion1Postgres(database);
+  await database.close();
 
   const log = new RuntimeLog(directory);
   const store = await openJournal(directory, log, '');
   assert.ok(store instanceof SqliteWorkStore);
   const migrated = service(store);
-  assert.deepEqual(await migrated.snapshot(), JSON.parse(JSON.stringify(expected)));
-  assert.equal((await migrated.create(input, identity)).task.id, created.task.id);
-  await assert.rejects(
-    migrated.create({ ...input, title: 'Other' }, identity),
-    /different content/,
+  assert.deepEqual(
+    (await store.events()).map(({ id, guid, note }) => [id, guid, note]),
+    version1.events.map(({ id, note }, index) => [index + 1, id, note]),
   );
+  const [{ source, input }] = version1.inputs;
+  assert.equal((await migrated.create(input, source)).task.id, 1);
+  await assert.rejects(migrated.create({ ...input, title: 'Other' }, source), /different content/);
   await store.close();
   // Earlier versions cannot open the outdated database by mistake, and nothing of it is lost.
   await access(join(directory, 'postgres-before-0.12', 'PG_VERSION'));
@@ -346,7 +339,7 @@ test('an embedded PostgreSQL journal moves to SQLite with every record and stays
   // Folders of a stopped migration go away, and the next start does not migrate again.
   await mkdir(join(directory, 'journal-migration-stopped', 'copy'), { recursive: true });
   const again = await openJournal(directory, log, '');
-  assert.equal((await again.tasks()).length, 1);
+  assert.equal((await again.tasks()).length, version1.tasks.length);
   await again.close();
   assert.ok(!(await readdir(directory)).some((name) => name.startsWith('journal-migration-')));
 });

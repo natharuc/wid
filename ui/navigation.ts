@@ -52,5 +52,5 @@ export const sectionOf = (page: Page): MainPage | undefined =>
         ? undefined
         : page;
 
-export const taskPath = (id: string) => `/task/${encodeURIComponent(id)}`;
+export const taskPath = (id: number | string) => `/task/${encodeURIComponent(id)}`;
 export const dayPath = (day: string) => `/journal?day=${day}`;

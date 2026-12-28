@@ -33,9 +33,10 @@ import {
 } from './format';
 import { actorLabel, effortLabel, kindLabel, outcomeLabel, sourceName } from './labels';
 import { useService } from './live';
+import { Messages } from './Messages';
 import { dayPath, pagePaths, taskPath } from './navigation';
 import { AgentIcon, Loading, OutcomeMark, Panel, Problem, StatusBadge } from './parts';
-import { Link } from './router';
+import { Link, useNavigate } from './router';
 import { useResource } from './useResource';
 import { useWorkContext } from './WorkContext';
 
@@ -62,9 +63,15 @@ export function TaskPage({ taskId }: { taskId: string }) {
   const path = `tasks/${encodeURIComponent(taskId)}`;
   const detail = useResource<TaskDetail>(withQuery(path, { context, events: pageSize }), revision);
   const data = detail.data;
+  const navigate = useNavigate();
+  const number = data?.task.id;
   useEffect(() => {
     if (data) document.title = `${data.task.title} · WID`;
   }, [data?.task.title]);
+  // A link from before 0.14 has the GUID of the task.
+  useEffect(() => {
+    if (number && taskId !== String(number)) navigate(href(taskPath(number)), { replace: true });
+  }, [number, taskId]);
   const back = (
     <Link href={href(pagePaths.tasks)} className="btn btn-ghost btn-sm -ml-3">
       <ArrowLeft size={16} aria-hidden="true" />
@@ -101,6 +108,7 @@ export function TaskPage({ taskId }: { taskId: string }) {
           {task.title}
         </h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-base-content/70">
+          <span>#{task.id}</span>
           <StatusBadge status={task.status} />
           <span>{[task.context, task.company, task.project].filter(Boolean).join(' / ')}</span>
           <span title={formatInstant(task.updatedAt, timezone)}>
@@ -135,6 +143,12 @@ export function TaskPage({ taskId }: { taskId: string }) {
               </ul>
             </Panel>
           )}
+          <Messages
+            key={`messages-${taskId}`}
+            path={path}
+            page={data.messages}
+            timezone={timezone}
+          />
           <Timeline key={taskId} path={path} data={data} timezone={timezone} />
         </div>
         <aside className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-1">

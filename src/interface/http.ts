@@ -3,7 +3,10 @@ import { resolve } from 'node:path';
 import { z, ZodError } from 'zod';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { ConversationReports } from '../application/conversation-reports.js';
+import type { TaskMessages } from '../application/task-messages.js';
 import type { WorkService } from '../application/work-service.js';
+import { identifierSchema } from '../domain/identifier.js';
+import { readMessagesSchema } from '../domain/message.js';
 import { contextSchema, daySchema, localDay, sourceSchema, WorkError } from '../domain/work.js';
 import {
   agentIds,
@@ -65,6 +68,7 @@ const securityHeaders = {
 
 export function createApp(options: {
   work: WorkService;
+  messages: TaskMessages;
   settings: SettingsStore;
   agents: AgentManager;
   webPath: string;
@@ -86,7 +90,7 @@ export function createApp(options: {
   network?: NetworkHttpOptions;
   aiCallTelemetry?: AiCallTelemetryHttpOptions;
 }) {
-  const { work, settings, agents } = options;
+  const { work, messages, settings, agents } = options;
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -145,7 +149,7 @@ export function createApp(options: {
   const timezone = async () => (await settings.read()).timezone;
   const history = options.aiHistory;
   const conversations = history && new ConversationReports(work, history, timezone);
-  const gateway = agentGateway(work, timezone, conversations);
+  const gateway = agentGateway(work, messages, timezone, conversations);
   // A conversation without a record belongs to no context.
   const unrecorded = async (days: readonly string[], context?: string) =>
     context ? null : ((await conversations?.withoutRecord(days)) ?? { state: 'off' as const });
@@ -233,21 +237,27 @@ export function createApp(options: {
   });
   app.get('/api/tasks/:id', async (req, res) => {
     const detail = await work.detail(
-      z.uuid().parse(req.params.id),
+      identifierSchema.parse(req.params.id),
       await timezone(),
       queryContext(req),
     );
     const sessions = detail.events.flatMap(({ source }) => source.sessionId ?? []);
     res.json({
       ...detail,
-      conversations: (await history?.conversations(sessions, detail.task.id)) ?? [],
+      conversations: (await history?.conversations(sessions, detail.task)) ?? [],
+      messages: await messages.read({ taskId: detail.task.id }),
       digest: detail.digest.map(summarizeDigest),
       records: detail.events.length,
       ...recentEvents(detail.events, taskEventsSchema.parse(req.query)),
     });
   });
+  app.get('/api/tasks/:id/messages', async (req, res) =>
+    res.json(
+      await messages.read(readMessagesSchema.parse({ ...req.query, taskId: req.params.id })),
+    ),
+  );
   app.get('/api/events/:id', async (req, res) =>
-    res.json(await work.event(z.uuid().parse(req.params.id))),
+    res.json(await work.event(identifierSchema.parse(req.params.id))),
   );
   app.get('/api/search', async (req, res) => {
     const { query, context, agent, from, to, limit, offset } = searchQuerySchema.parse(req.query);
@@ -348,13 +358,15 @@ export function createApp(options: {
   }
   app.get('/api/export', async (req, res) => {
     const context = queryContext(req);
+    const snapshot = await work.snapshot(context);
     res.setHeader('Content-Disposition', 'attachment; filename="wid-export.json"');
     res.json({
-      format: 'wid/v1',
+      format: 'wid/v2',
       exportedAt: new Date().toISOString(),
       timezone: await timezone(),
       context: context ?? null,
-      ...(await work.snapshot(context)),
+      ...snapshot,
+      messages: await messages.of(snapshot.tasks),
     });
   });
   app.post('/api/tasks', async (req, res) =>
@@ -403,6 +415,11 @@ export function createApp(options: {
   app.get('/api/agent/:agent/tasks/:id', async (req, res) =>
     res.json(await gateway.task(req.params.id, taskEventsSchema.parse(req.query))),
   );
+  app.get('/api/agent/:agent/tasks/:id/messages', async (req, res) =>
+    res.json(
+      await gateway.readMessages(readMessagesSchema.parse({ ...req.query, taskId: req.params.id })),
+    ),
+  );
   app.get('/api/agent/:agent/search', async (req, res) =>
     res.json(await gateway.search(searchQuerySchema.parse(req.query))),
   );
@@ -426,6 +443,14 @@ export function createApp(options: {
   app.post('/api/agent/:agent/events', async (req, res) =>
     res.json(
       await gateway.record(
+        req.body.input,
+        sourceSchema.parse({ ...req.body.source, agent: req.params.agent }),
+      ),
+    ),
+  );
+  app.post('/api/agent/:agent/messages', async (req, res) =>
+    res.json(
+      await gateway.sendMessage(
         req.body.input,
         sourceSchema.parse({ ...req.body.source, agent: req.params.agent }),
       ),

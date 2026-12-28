@@ -4,7 +4,7 @@ import { localDay } from './time.js';
 
 export interface DigestFact extends Omit<StructuredWork, 'day' | 'outcome'> {
   outcome: StructuredWork['outcome'] | 'recorded';
-  eventId: string;
+  eventId: number;
   structured: boolean;
   occurredAt: string;
   recordedAt: string;
@@ -12,7 +12,7 @@ export interface DigestFact extends Omit<StructuredWork, 'day' | 'outcome'> {
   references: Task['references'];
 }
 export interface WorkDigestItem {
-  taskId: string;
+  taskId: number;
   title: string;
   context: string;
   facts: DigestFact[];
@@ -54,7 +54,7 @@ const newestRecordedFirst = (left: DigestFact, right: DigestFact) =>
 
 export function digestFact(
   event: WorkEvent,
-  originals: ReadonlyMap<string, WorkEvent>,
+  originals: ReadonlyMap<number, WorkEvent>,
 ): DigestFact | undefined {
   if (event.work)
     return {
@@ -69,7 +69,7 @@ export function digestFact(
   const outcome = legacyOutcomes[event.kind];
   if (!outcome || (event.kind === 'corrected' && event.effort)) return undefined;
   if (event.kind === 'corrected') {
-    const original = originals.get(event.correctsEventId ?? '');
+    const original = originals.get(event.correctsEventId!);
     if (!original || (!original.work && !legacyOutcomes[original.kind])) return undefined;
   }
   return {
@@ -105,10 +105,10 @@ export function makeWorkDigest(tasks: Task[], events: WorkEvent[], day: string, 
 function digestOfDay(
   tasks: Task[],
   relevant: WorkEvent[],
-  originals: ReadonlyMap<string, WorkEvent>,
+  originals: ReadonlyMap<number, WorkEvent>,
   day: string,
 ): WorkDigest {
-  const byTask = new Map<string, WorkEvent[]>();
+  const byTask = new Map<number, WorkEvent[]>();
   for (const event of relevant) {
     const group = byTask.get(event.taskId);
     if (group) group.push(event);
@@ -146,8 +146,7 @@ function digestOfDay(
     day,
     items: items.sort(
       (left, right) =>
-        newestRecordedFirst(left.facts[0], right.facts[0]) ||
-        left.taskId.localeCompare(right.taskId),
+        newestRecordedFirst(left.facts[0], right.facts[0]) || left.taskId - right.taskId,
     ),
     administrativeEvents: relevant.filter((event) => !digestFact(event, originals)).length,
   };

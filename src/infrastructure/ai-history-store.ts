@@ -400,11 +400,11 @@ export class AiHistoryStore {
     );
   }
 
-  taskSessions(task: string) {
+  taskSessions(names: readonly string[]) {
     return this.all<{ session: string }>(
       `SELECT DISTINCT session FROM links JOIN files ON files.id = links.file
-       WHERE task = ? AND session IS NOT NULL`,
-      task.toLowerCase(),
+       WHERE task IN (SELECT value FROM json_each(?)) AND session IS NOT NULL`,
+      JSON.stringify(names),
     ).map(({ session }) => session);
   }
 

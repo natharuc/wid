@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { SettingsStore } from '../src/infrastructure/settings.js';
 import { AgentManager } from '../src/infrastructure/agents.js';
 import { SqliteWorkStore } from '../src/infrastructure/sqlite-work-store.js';
+import { TaskMessages } from '../src/application/task-messages.js';
 import { WorkService } from '../src/application/work-service.js';
 import { createApp } from '../src/interface/http.js';
 
@@ -27,6 +28,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
   await settings.update((current) => ({ ...current, agents: { ...current.agents, codex: true } }));
   const app = createApp({
     work: new WorkService(store, () => '2026-11-25T15:00:00Z'),
+    messages: new TaskMessages(store),
     settings,
     agents: new AgentManager(settings, '/wid/cli.js', directory),
     webPath,
@@ -91,7 +93,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     assert.equal(await damagedSettings(), null);
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp/codex`)));
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 10);
+    assert.equal(tools.tools.length, 12);
     const createTool = tools.tools.find((tool) => tool.name === 'wid_create_task')!;
     const contextInput = (
       createTool.inputSchema.properties as Record<string, { type?: string; enum?: unknown }>
@@ -148,7 +150,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
       events: unknown[];
       format: string;
     };
-    assert.equal(exported.format, 'wid/v1');
+    assert.equal(exported.format, 'wid/v2');
     assert.equal(exported.events.length, 3);
     const other = decode(
       await client.callTool({
@@ -235,7 +237,7 @@ test('real MCP roundtrip, cumulative day/month totals, agent gate and localhost 
     assert.equal(addedReference.isError, undefined);
     const detail = (await (await fetch(`${url}/api/tasks/${created.task.id}`)).json()) as {
       task: { references: unknown[] };
-      events: { taskId: string }[];
+      events: { taskId: number }[];
       records: number;
       next: number | null;
       totals: { humanMinutes: number };

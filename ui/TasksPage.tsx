@@ -68,7 +68,7 @@ export function TasksPage() {
           <input
             type="search"
             aria-label="Search tasks"
-            placeholder="Title, project, company or link"
+            placeholder="Title, number, project, company or link"
             maxLength={200}
             value={text}
             onChange={(event) => setText(event.target.value)}

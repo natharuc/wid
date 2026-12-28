@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import { setTimeout } from 'node:timers/promises';
 import type { HistoryAgent } from '../src/domain/ai-history.js';
+import type { Task } from '../src/domain/work.js';
 import { runHistoryPass } from '../src/infrastructure/ai-history-pass.js';
 import { AiHistoryStore } from '../src/infrastructure/ai-history-store.js';
 import {
@@ -259,14 +260,17 @@ test('each agent links a conversation to the tasks on which it recorded somethin
     Object.fromEntries(all.map((session) => [session, linked])),
   );
   assert.equal((await history.linkedTasks([])).size, 0);
-  const found = async (sessionIds: string[], taskId?: string) =>
-    (await history.conversations(sessionIds, taskId)).map(({ session }) => session).sort();
+  const found = async (sessionIds: string[], guid?: string) =>
+    (await history.conversations(sessionIds, guid ? { id: 900, guid } : undefined))
+      .map(({ session }) => session)
+      .sort();
   assert.deepEqual(await found([], task(4)), [...all].sort());
-  assert.deepEqual(await found([], task(4).toUpperCase()), [...all].sort());
   // A conversation that is named and linked is still one.
   assert.deepEqual(await found([uuid(1)], task(1)), [...all].sort());
   assert.deepEqual(
-    (await history.conversations([uuid(1)], task(1))).map(({ prompts }) => prompts),
+    (await history.conversations([uuid(1)], { id: 900, guid: task(1) })).map(
+      ({ prompts }) => prompts,
+    ),
     [1, 1, 1, 1, 1],
   );
   // A failed call, a call that only reads and a call without a result link nothing.
@@ -670,7 +674,7 @@ test('the store of an earlier version shows nothing and is read again from the f
 
   assert.equal((await usage()).totals.prompts, 0);
   assert.deepEqual((await history.status()).sources, []);
-  assert.deepEqual(await history.conversations([uuid(8)], task(1)), []);
+  assert.deepEqual(await history.conversations([uuid(8)], { id: 900, guid: task(1) }), []);
   assert.equal((await history.linkedTasks([uuid(8)])).size, 0);
   assert.deepEqual(await history.exposures(), []);
   await history.read();

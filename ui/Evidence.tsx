@@ -11,7 +11,7 @@ export function RecordEvidence({
   evidenceCount,
   timezone,
 }: {
-  eventId: string;
+  eventId: number;
   evidenceCount: number;
   timezone: string;
 }) {
@@ -90,13 +90,13 @@ export function EvidenceContent({ event, timezone }: { event: WorkEvent; timezon
 export function RecordIdentity({ event, timezone }: { event: WorkEvent; timezone: string }) {
   const { source, work } = event;
   const rows = [
-    ['Record', event.id],
-    ['Corrects', event.correctsEventId],
+    ['Record', `#${event.id}`],
+    ['Corrects', event.correctsEventId && `#${event.correctsEventId}`],
     ['Conversation', source.sessionId],
     ['Chat', source.chatUrl],
     ...(work?.evidence.map((item) => ['Evidence', item.id]) ?? []),
     ['Episode', work?.episode?.id],
-  ].filter((row): row is [string, string] => !!row[1]);
+  ].filter(([, value]) => value);
   return (
     <details className="text-xs text-base-content/70">
       <summary className="w-fit cursor-pointer py-1">

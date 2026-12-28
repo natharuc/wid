@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { openDatabase, migrate, type Database } from '../src/infrastructure/database.js';
 import { SqlWorkStore } from '../src/infrastructure/work-store.js';
 import { WorkService } from '../src/application/work-service.js';
+import { contextKey } from '../src/domain/context.js';
 import { summarize } from '../src/domain/work.js';
 
 let directory: string;
@@ -39,7 +40,10 @@ test('arbitrary contexts are dynamic; grouping ignores case, accents and repeate
   );
   const groups = await service.contexts();
   assert.equal(groups.length, 2);
-  assert.equal(groups.find((group) => group.name === 'Résumé review')?.taskCount, 2);
+  assert.equal(
+    groups.find((group) => contextKey(group.name) === contextKey('Résumé review'))?.taskCount,
+    2,
+  );
   const scoped = await service.snapshot(' RESUME REVIEW ');
   assert.equal(scoped.tasks.length, 2);
   assert.ok(scoped.tasks.some((task) => task.id === first.task.id));
@@ -113,14 +117,10 @@ test('reclassification retains ID, audit history, effort and terminal state', as
   );
 });
 
-test('legacy task documents and idempotency receipts remain readable without context', async () => {
+test('early task documents remain readable without context', async () => {
   const input = { title: 'Legacy', company: 'Original company', idempotencyKey: randomUUID() };
   const { task } = await service.create(input, source);
   await db.query("UPDATE wid_tasks SET document=document-'context' WHERE id=$1", [task.id]);
-  await db.query(
-    "UPDATE wid_commands SET result=jsonb_set(result,'{task}',(result->'task')-'context') WHERE source=$1 AND key=$2",
-    [source.agent, input.idempotencyKey],
-  );
   const replay = await service.create(input, source);
   assert.equal(replay.task.id, task.id);
   assert.equal(replay.task.context, 'OUTROS');

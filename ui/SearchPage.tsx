@@ -134,7 +134,7 @@ export function SearchPage() {
                         {formatDay(match.day)}
                       </Link>{' '}
                       · {match.outcome ? outcomeLabel[match.outcome] : kindLabel[match.kind]} ·{' '}
-                      {agentName(match.agent)}
+                      {agentName(match.agent)} · #{match.taskId}
                       {!context && ` · ${match.context}`}
                     </p>
                   </li>

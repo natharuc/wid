@@ -57,7 +57,10 @@ function TaskFacts({ item, day, timezone }: { item: DigestItem; day: string; tim
             {item.title}
           </Link>
         </h3>
-        {!context && <span className="text-xs text-base-content/70">{item.context}</span>}
+        <span className="text-xs text-base-content/70">
+          #{item.taskId}
+          {!context && ` · ${item.context}`}
+        </span>
       </header>
       <ul className="space-y-3">
         {item.facts.map((fact) => (

@@ -3,19 +3,23 @@ import type {
   DayRange,
   HistoryFilter,
   HistoryMatches,
+  Journal,
+  MessageRange,
   Page,
   TaskActivity,
   TaskFilter,
-  WorkStore,
   WorkUnit,
 } from '../application/ports.js';
 import { contextKey } from '../domain/context.js';
 import { conversationId } from '../domain/conversation-id.js';
+import { searchedNumber, type Identifier } from '../domain/identifier.js';
+import type { NewMessage } from '../domain/message.js';
 import { eventText, searchTerms, taskText } from '../domain/search.js';
 import {
   statuses,
-  WorkError,
   type CommandResult,
+  type NewEvent,
+  type NewTask,
   type Source,
   type Status,
   type Task,
@@ -23,60 +27,24 @@ import {
 } from '../domain/work.js';
 import {
   administrativeKinds,
+  alreadyCorrected,
+  eventDocument,
   explicitDay,
-  hydrate,
+  firstResult,
   instantRange,
-  type StoredTask,
+  messageColumns,
+  messageConditions,
+  readEvent,
+  readMessage,
+  readTask,
+  requireSameCommand,
+  requireSameMessage,
+  storedResult,
+  taskDocument,
+  type MessageRow,
+  type StoredCommand,
 } from './journal-records.js';
-
-const schemaVersion = 1;
-const schema = `
-CREATE TABLE tasks (
-  number INTEGER PRIMARY KEY,
-  id TEXT NOT NULL UNIQUE,
-  context_key TEXT NOT NULL,
-  status TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  document TEXT NOT NULL
-) STRICT;
-CREATE INDEX tasks_updated ON tasks(updated_at);
-CREATE TABLE events (
-  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-  id TEXT NOT NULL UNIQUE,
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  kind TEXT NOT NULL,
-  agent TEXT NOT NULL,
-  session_id TEXT,
-  explicit_day TEXT,
-  occurred_ms INTEGER NOT NULL,
-  corrects_event_id TEXT UNIQUE REFERENCES events(id),
-  document TEXT NOT NULL
-) STRICT;
-CREATE INDEX events_task ON events(task_id, sequence);
-CREATE INDEX events_day ON events(explicit_day, occurred_ms);
-CREATE INDEX events_session ON events(session_id) WHERE session_id IS NOT NULL;
-CREATE TABLE commands (
-  source TEXT NOT NULL,
-  key TEXT NOT NULL,
-  fingerprint TEXT NOT NULL,
-  task TEXT NOT NULL,
-  event_id TEXT NOT NULL REFERENCES events(id),
-  PRIMARY KEY (source, key)
-) STRICT, WITHOUT ROWID;
-CREATE VIRTUAL TABLE tasks_text USING fts5(
-  body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2'
-);
-CREATE VIRTUAL TABLE events_text USING fts5(
-  body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER events_keep BEFORE UPDATE ON events
-BEGIN SELECT RAISE(ABORT, 'Journal events are append-only.'); END;
-CREATE TRIGGER events_keep_all BEFORE DELETE ON events
-BEGIN SELECT RAISE(ABORT, 'Journal events are append-only.'); END;
-`;
-
-export class JournalVersionError extends Error {}
-export class JournalDamageError extends Error {}
+import { prepareJournal, verifyJournal } from './journal-schema.js';
 
 type Row = Record<string, SQLInputValue>;
 
@@ -110,56 +78,53 @@ class Connection {
   }
 }
 
-type Document = { document: string };
-const readTask = (row: Document) => hydrate(JSON.parse(row.document) as StoredTask);
-const readEvent = (row: Document) => JSON.parse(row.document) as WorkEvent;
-const everyTerm = (terms: readonly string[]) => terms.map((term) => `"${term}"*`).join(' ');
+const taskColumns = 'id,guid,document';
+type TaskRow = { id: number; guid: string | null; document: string };
+const toTask = ({ id, guid, document }: TaskRow) => readTask(id, guid, JSON.parse(document));
 
-class SqliteWorkUnit implements WorkUnit {
-  constructor(private readonly db: Connection) {}
-  async task(id: string) {
-    const row = this.db.get<Document>('SELECT document FROM tasks WHERE id=?', id);
-    return row && readTask(row);
-  }
-  async saveTask(task: Task, create = false) {
-    const values = [contextKey(task.context), task.status, task.updatedAt, JSON.stringify(task)];
-    this.db.run(
-      create
-        ? 'INSERT INTO tasks(context_key,status,updated_at,document,id) VALUES (?,?,?,?,?)'
-        : 'UPDATE tasks SET context_key=?,status=?,updated_at=?,document=? WHERE id=?',
-      ...values,
-      task.id,
-    );
-    const { number } = this.db.get<{ number: number }>(
-      'SELECT number FROM tasks WHERE id=?',
-      task.id,
-    )!;
-    this.db.run('DELETE FROM tasks_text WHERE rowid=?', number);
-    this.db.run('INSERT INTO tasks_text(rowid,body) VALUES (?,?)', number, taskText(task));
-  }
-  async event(id: string) {
-    const row = this.db.get<Document>('SELECT document FROM events WHERE id=?', id);
-    return row && readEvent(row);
-  }
-  async events(taskId: string) {
-    return this.db
-      .all<Document>('SELECT document FROM events WHERE task_id=? ORDER BY sequence', taskId)
-      .map(readEvent);
-  }
-  async append(event: WorkEvent) {
-    if (
-      event.correctsEventId &&
-      this.db.get('SELECT 1 FROM events WHERE corrects_event_id=?', event.correctsEventId)
-    )
-      throw new WorkError(
-        'This event already has a correction. Record a note for additional details.',
-        409,
-      );
-    const { lastInsertRowid } = this.db.run(
+const eventColumns = 'id,guid,task_id,corrects_event_id,document';
+type EventRow = {
+  id: number;
+  guid: string | null;
+  task_id: number;
+  corrects_event_id: number | null;
+  document: string;
+};
+const toEvent = ({ id, guid, task_id, corrects_event_id, document }: EventRow) =>
+  readEvent(id, guid, task_id, corrects_event_id, JSON.parse(document));
+
+const commandColumns = `source,key,fingerprint,event_id AS eventId,status,context,
+  reference_count AS referenceCount`;
+
+const everyTerm = (terms: readonly string[]) => terms.map((term) => `"${term}"*`).join(' ');
+const nameColumn = (id: Identifier) => (typeof id === 'number' ? 'id' : 'guid');
+
+// SQLite gives the number, except to a record of another journal, which already has one.
+function insertTask(db: Connection, task: NewTask & { id?: number }): Task {
+  const id = Number(
+    db.run(
+      'INSERT INTO tasks(id,guid,context_key,status,updated_at,document) VALUES (?,?,?,?,?,?)',
+      task.id ?? null,
+      task.guid ?? null,
+      contextKey(task.context),
+      task.status,
+      task.updatedAt,
+      JSON.stringify(taskDocument(task)),
+    ).lastInsertRowid,
+  );
+  const stored = { ...task, id };
+  db.run('INSERT INTO tasks_text(rowid,body) VALUES (?,?)', id, taskText(stored));
+  return stored;
+}
+
+function insertEvent(db: Connection, event: NewEvent & { id?: number }): WorkEvent {
+  const id = Number(
+    db.run(
       `INSERT INTO events
-        (id,task_id,kind,agent,session_id,explicit_day,occurred_ms,corrects_event_id,document)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
-      event.id,
+        (id,guid,task_id,kind,agent,session_id,explicit_day,occurred_ms,corrects_event_id,document)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      event.id ?? null,
+      event.guid ?? null,
       event.taskId,
       event.kind,
       event.source.agent,
@@ -167,80 +132,91 @@ class SqliteWorkUnit implements WorkUnit {
       explicitDay(event) ?? null,
       Date.parse(event.occurredAt),
       event.correctsEventId ?? null,
-      JSON.stringify(event),
-    );
-    this.db.run(
-      'INSERT INTO events_text(rowid,body) VALUES (?,?)',
-      lastInsertRowid,
-      eventText(event),
-    );
-  }
+      JSON.stringify(eventDocument(event)),
+    ).lastInsertRowid,
+  );
+  const stored = { ...event, id };
+  db.run('INSERT INTO events_text(rowid,body) VALUES (?,?)', id, eventText(stored));
+  return stored;
 }
 
-export interface StoredCommand {
-  source: string;
-  key: string;
-  fingerprint: string;
-  result: CommandResult;
-}
-
-function insertCommand(db: Connection, { source, key, fingerprint, result }: StoredCommand) {
+function insertCommand(db: Connection, command: StoredCommand) {
   db.run(
-    'INSERT INTO commands(source,key,fingerprint,task,event_id) VALUES (?,?,?,?,?)',
-    source,
-    key,
-    fingerprint,
-    JSON.stringify(result.task),
-    result.event.id,
+    `INSERT INTO commands(source,key,fingerprint,event_id,status,context,reference_count)
+     VALUES (?,?,?,?,?,?,?)`,
+    command.source,
+    command.key,
+    command.fingerprint,
+    command.eventId,
+    command.status,
+    command.context,
+    command.referenceCount,
   );
 }
 
-const commandColumns = `SELECT c.source,c.key,c.fingerprint,c.task,e.document
-  FROM commands c JOIN events e ON e.id=c.event_id`;
-type CommandRow = Document & Omit<StoredCommand, 'result'> & { task: string };
-const readCommand = ({ source, key, fingerprint, task, document }: CommandRow): StoredCommand => ({
-  source,
-  key,
-  fingerprint,
-  result: { task: readTask({ document: task }), event: readEvent({ document }) },
-});
+class SqliteWorkUnit implements WorkUnit {
+  constructor(private readonly db: Connection) {}
+  async task(id: Identifier) {
+    const row = this.db.get<TaskRow>(
+      `SELECT ${taskColumns} FROM tasks WHERE ${nameColumn(id)}=?`,
+      id,
+    );
+    return row && toTask(row);
+  }
+  async addTask(task: NewTask) {
+    return insertTask(this.db, task);
+  }
+  async saveTask(task: Task) {
+    this.db.run(
+      'UPDATE tasks SET context_key=?,status=?,updated_at=?,document=? WHERE id=?',
+      contextKey(task.context),
+      task.status,
+      task.updatedAt,
+      JSON.stringify(taskDocument(task)),
+      task.id,
+    );
+    this.db.run('DELETE FROM tasks_text WHERE rowid=?', task.id);
+    this.db.run('INSERT INTO tasks_text(rowid,body) VALUES (?,?)', task.id, taskText(task));
+  }
+  async event(id: Identifier) {
+    const row = this.db.get<EventRow>(
+      `SELECT ${eventColumns} FROM events WHERE ${nameColumn(id)}=?`,
+      id,
+    );
+    return row && toEvent(row);
+  }
+  async events(taskId: number) {
+    return this.db
+      .all<EventRow>(`SELECT ${eventColumns} FROM events WHERE task_id=? ORDER BY id`, taskId)
+      .map(toEvent);
+  }
+  async append(event: NewEvent) {
+    if (
+      event.correctsEventId &&
+      this.db.get('SELECT 1 FROM events WHERE corrects_event_id=?', event.correctsEventId)
+    )
+      throw alreadyCorrected();
+    return insertEvent(this.db, event);
+  }
+}
 
 // Writes go through one connection, one at a time. Reads use another and see only committed data.
-export class SqliteWorkStore implements WorkStore {
+export class SqliteWorkStore implements Journal {
   private readonly writer: Connection;
   private readonly reader: Connection;
   private writes: Promise<unknown> = Promise.resolve();
 
-  constructor(path: string) {
+  // `keep` is the place for a copy of the journal when this version changes its format.
+  constructor(path: string, keep?: string) {
     this.writer = new Connection(path, false);
     try {
-      this.writer.database.exec(
-        'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON',
-      );
-      this.prepare();
-      // While another program keeps the file from being written, SQLite opens it only for reading
-      // and says nothing. A start that fails here is tried again; one that passes would refuse
-      // every record.
-      this.writer.database.exec(`BEGIN IMMEDIATE; PRAGMA user_version=${schemaVersion}; ROLLBACK`);
+      this.writer.database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL');
+      prepareJournal(this.writer.database, keep);
       this.reader = new Connection(path, true);
     } catch (error) {
       this.writer.database.close();
       throw error;
     }
-  }
-
-  private prepare() {
-    const { user_version: version } = this.writer.get<{ user_version: number }>(
-      'PRAGMA user_version',
-    )!;
-    if (version > schemaVersion)
-      throw new JournalVersionError(
-        'The journal was written by a newer WID version. Update WID to open it.',
-      );
-    if (version === schemaVersion) return;
-    this.writer.database.exec(
-      `BEGIN IMMEDIATE; ${schema} PRAGMA user_version=${schemaVersion}; COMMIT`,
-    );
   }
 
   private exclusive<T>(action: () => Promise<T> | T): Promise<T> {
@@ -266,34 +242,41 @@ export class SqliteWorkStore implements WorkStore {
     action: (unit: WorkUnit) => Promise<CommandResult>,
   ) {
     return this.exclusive(async () => {
-      const prior = this.writer.get<CommandRow>(
-        `${commandColumns} WHERE c.source=? AND c.key=?`,
+      const unit = new SqliteWorkUnit(this.writer);
+      const prior = this.writer.get<StoredCommand & Row>(
+        `SELECT ${commandColumns} FROM commands WHERE source=? AND key=?`,
         source.agent,
         key,
       );
       if (prior) {
-        if (prior.fingerprint !== fingerprint)
-          throw new WorkError('Idempotency key already used with different content.', 409);
-        return readCommand(prior).result;
+        requireSameCommand(prior, fingerprint);
+        const event = (await unit.event(prior.eventId))!;
+        return firstResult(prior, (await unit.task(event.taskId))!, event);
       }
-      const result = await action(new SqliteWorkUnit(this.writer));
-      insertCommand(this.writer, { source: source.agent, key, fingerprint, result });
+      const result = await action(unit);
+      insertCommand(this.writer, {
+        source: source.agent,
+        key,
+        fingerprint,
+        ...storedResult(result),
+      });
       return result;
     });
   }
 
-  // Loads a journal kept by another engine. Events keep their original order.
+  // Loads a journal that another engine kept. Everything keeps its number.
   import(journal: { tasks: Task[]; events: WorkEvent[]; commands: StoredCommand[] }) {
-    return this.exclusive(async () => {
-      const unit = new SqliteWorkUnit(this.writer);
-      for (const task of journal.tasks) await unit.saveTask(task, true);
-      for (const event of journal.events) await unit.append(event);
+    return this.exclusive(() => {
+      for (const task of journal.tasks) insertTask(this.writer, task);
+      for (const event of journal.events) insertEvent(this.writer, event);
       for (const command of journal.commands) insertCommand(this.writer, command);
     });
   }
 
   async commands() {
-    return this.reader.all<CommandRow>(`${commandColumns} ORDER BY e.sequence`).map(readCommand);
+    return this.reader
+      .all<StoredCommand & Row>(`SELECT ${commandColumns} FROM commands ORDER BY event_id`)
+      .map((command) => ({ ...command }));
   }
 
   private taskFilter({ context, statuses: wanted, text }: TaskFilter) {
@@ -307,27 +290,30 @@ export class SqliteWorkStore implements WorkStore {
       conditions.push('status IN (SELECT value FROM json_each(?))');
       values.push(JSON.stringify(wanted));
     }
+    const number = text === undefined ? undefined : searchedNumber(text);
     if (text !== undefined) {
       const terms = searchTerms(text);
       if (!terms.length) conditions.push('0');
       else {
-        conditions.push('number IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?)');
-        values.push(everyTerm(terms));
+        conditions.push('(id=? OR id IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?))');
+        values.push(number ?? null, everyTerm(terms));
       }
     }
-    return { where: conditions.join(' AND '), values };
+    return { where: conditions.join(' AND '), values, number };
   }
 
   async tasks(filter: TaskFilter = {}, page: Page = { limit: -1, offset: 0 }) {
-    const { where, values } = this.taskFilter(filter);
+    const { where, values, number } = this.taskFilter(filter);
     return this.reader
-      .all<Document>(
-        `SELECT document FROM tasks WHERE ${where} ORDER BY updated_at DESC, number DESC LIMIT ? OFFSET ?`,
+      .all<TaskRow>(
+        `SELECT ${taskColumns} FROM tasks WHERE ${where}
+         ORDER BY ${number ? 'id=? DESC,' : ''} updated_at DESC, id DESC LIMIT ? OFFSET ?`,
         ...values,
+        ...(number ? [number] : []),
         page.limit,
         page.offset,
       )
-      .map(readTask);
+      .map(toTask);
   }
 
   async sessionTasks(sessionIds: readonly string[]) {
@@ -341,7 +327,7 @@ export class SqliteWorkStore implements WorkStore {
       .map(({ name }) => name)
       .filter((name) => wanted.has(conversationId(name)));
     return this.reader
-      .all<{ name: string; taskId: string }>(
+      .all<{ name: string; taskId: number }>(
         `SELECT DISTINCT session_id AS name, task_id AS taskId FROM events
          WHERE session_id IN (SELECT value FROM json_each(?))`,
         JSON.stringify(names),
@@ -349,14 +335,17 @@ export class SqliteWorkStore implements WorkStore {
       .map(({ name, taskId }) => ({ sessionId: wanted.get(conversationId(name))!, taskId }));
   }
 
-  async tasksById(ids: readonly string[]) {
+  async tasksById(ids: readonly Identifier[]) {
+    const wanted = JSON.stringify(ids);
     return this.reader
-      .all<Document>(
-        `SELECT document FROM tasks WHERE id IN (SELECT value FROM json_each(?))
-         ORDER BY updated_at DESC, number DESC`,
-        JSON.stringify(ids),
+      .all<TaskRow>(
+        `SELECT ${taskColumns} FROM tasks
+         WHERE id IN (SELECT value FROM json_each(?)) OR guid IN (SELECT value FROM json_each(?))
+         ORDER BY updated_at DESC, id DESC`,
+        wanted,
+        wanted,
       )
-      .map(readTask);
+      .map(toTask);
   }
 
   async statusCounts(filter: Omit<TaskFilter, 'statuses'> = {}) {
@@ -373,76 +362,70 @@ export class SqliteWorkStore implements WorkStore {
     return counts;
   }
 
-  async activity(taskIds: readonly string[]) {
-    const rows = this.reader.all<{ task_id: string; records: number; document: string | null }>(
-      `SELECT recent.task_id, recent.records, latest.document
+  async activity(taskIds: readonly number[]) {
+    const rows = this.reader.all<Partial<EventRow> & { of: number; records: number }>(
+      `SELECT recent.of, recent.records, latest.*
        FROM (
-         SELECT task_id, COUNT(*) AS records,
-           MAX(CASE WHEN kind NOT IN (${administrativeKinds.map(() => '?').join(',')}) THEN sequence END) AS last
+         SELECT task_id AS of, COUNT(*) AS records,
+           MAX(CASE WHEN kind NOT IN (${administrativeKinds.map(() => '?').join(',')}) THEN id END) AS last
          FROM events WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id
-       ) recent LEFT JOIN events latest ON latest.sequence=recent.last`,
+       ) recent LEFT JOIN (SELECT ${eventColumns} FROM events) latest ON latest.id=recent.last`,
       ...administrativeKinds,
       JSON.stringify(taskIds),
     );
-    return new Map<string, TaskActivity>(
-      rows.map(({ task_id, records, document }) => [
-        task_id,
-        { records, ...(document ? { latest: readEvent({ document }) } : {}) },
+    return new Map<number, TaskActivity>(
+      rows.map(({ of, records, ...latest }) => [
+        of,
+        { records, ...(latest.id ? { latest: toEvent(latest as EventRow) } : {}) },
       ]),
     );
   }
 
-  async task(id: string) {
-    const row = this.reader.get<Document>('SELECT document FROM tasks WHERE id=?', id);
-    return row && readTask(row);
+  task(id: Identifier) {
+    return new SqliteWorkUnit(this.reader).task(id);
   }
 
-  async event(id: string) {
-    const row = this.reader.get<Document>('SELECT document FROM events WHERE id=?', id);
-    return row && readEvent(row);
+  event(id: Identifier) {
+    return new SqliteWorkUnit(this.reader).event(id);
   }
 
-  async events(taskId?: string) {
-    const rows = taskId
-      ? this.reader.all<Document>(
-          'SELECT document FROM events WHERE task_id=? ORDER BY sequence',
-          taskId,
-        )
-      : this.reader.all<Document>('SELECT document FROM events ORDER BY sequence');
-    return rows.map(readEvent);
+  async events(taskId?: number) {
+    return taskId
+      ? new SqliteWorkUnit(this.reader).events(taskId)
+      : this.reader.all<EventRow>(`SELECT ${eventColumns} FROM events ORDER BY id`).map(toEvent);
   }
 
   async eventsBetween(range: DayRange, context?: string) {
     const { from, until } = instantRange(range);
     return this.reader
-      .all<Document>(
+      .all<EventRow>(
         `WITH ranged AS (
-           SELECT sequence,id,corrects_event_id FROM events WHERE explicit_day BETWEEN ? AND ?
+           SELECT id,corrects_event_id FROM events WHERE explicit_day BETWEEN ? AND ?
            UNION ALL
-           SELECT sequence,id,corrects_event_id FROM events
+           SELECT id,corrects_event_id FROM events
              WHERE explicit_day IS NULL AND occurred_ms>=? AND occurred_ms<?
          )
-         SELECT document FROM events WHERE sequence IN (
-           SELECT sequence FROM ranged
-           UNION SELECT e.sequence FROM ranged r JOIN events e ON e.corrects_event_id=r.id
-           UNION SELECT e.sequence FROM ranged r JOIN events e ON e.id=r.corrects_event_id
+         SELECT ${eventColumns} FROM events WHERE id IN (
+           SELECT id FROM ranged
+           UNION SELECT corrects_event_id FROM ranged
+           UNION SELECT e.id FROM ranged r JOIN events e ON e.corrects_event_id=r.id
          ) ${context ? 'AND task_id IN (SELECT id FROM tasks WHERE context_key=?)' : ''}
-         ORDER BY sequence`,
+         ORDER BY id`,
         range.firstDay,
         range.lastDay,
         from,
         until,
         ...(context ? [contextKey(context)] : []),
       )
-      .map(readEvent);
+      .map(toEvent);
   }
 
   async search(text: string, filter: HistoryFilter, page: Page): Promise<HistoryMatches> {
     const terms = searchTerms(text);
     if (!terms.length) return { total: 0, events: [] };
     const conditions = [
-      `(e.sequence IN (SELECT rowid FROM events_text WHERE events_text MATCH ?)
-        OR (e.kind='planned' AND t.number IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?)))`,
+      `(e.id IN (SELECT rowid FROM events_text WHERE events_text MATCH ?)
+        OR (e.kind='planned' AND t.id IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?)))`,
       // A replaced fact is found through its correction.
       'NOT EXISTS (SELECT 1 FROM events c WHERE c.corrects_event_id=e.id)',
     ];
@@ -468,40 +451,99 @@ export class SqliteWorkStore implements WorkStore {
       total: this.reader.get<{ total: number }>(`SELECT COUNT(*) AS total ${source}`, ...values)!
         .total,
       events: this.reader
-        .all<Document>(
-          `SELECT e.document ${source}
+        .all<EventRow>(
+          `SELECT ${eventColumns
+            .split(',')
+            .map((column) => `e.${column}`)
+            .join(',')} ${source}
            ORDER BY COALESCE(e.explicit_day, strftime('%Y-%m-%d', e.occurred_ms/1000, 'unixepoch')) DESC,
-             e.sequence DESC LIMIT ? OFFSET ?`,
+             e.id DESC LIMIT ? OFFSET ?`,
           ...values,
           page.limit,
           page.offset,
         )
-        .map(readEvent),
+        .map(toEvent),
     };
   }
 
   async lastRecords() {
     const rows = this.reader.all<{ agent: string; recordedAt: string }>(
       `SELECT agent, json_extract(document,'$.recordedAt') AS recordedAt FROM events
-         WHERE sequence IN (SELECT MAX(sequence) FROM events GROUP BY agent)`,
+         WHERE id IN (SELECT MAX(id) FROM events GROUP BY agent)`,
     );
     return new Map(rows.map(({ agent, recordedAt }) => [agent, recordedAt]));
   }
 
   async revision() {
-    return (
-      this.reader.get<{ value: number | null }>('SELECT MAX(sequence) AS value FROM events')!
-        .value ?? 0
-    );
+    return this.reader.get<{ value: number }>(
+      `SELECT COALESCE((SELECT MAX(id) FROM events),0)
+         +COALESCE((SELECT MAX(id) FROM messages),0) AS value`,
+    )!.value;
   }
 
-  // The first damaged page is enough to refuse the file and point to a backup.
+  addMessage(message: NewMessage, key: string) {
+    const { taskId, source, sentAt, text } = message;
+    return this.exclusive(() => {
+      const prior = this.writer.get<MessageRow>(
+        `SELECT ${messageColumns} FROM messages WHERE agent=? AND key=?`,
+        source.agent,
+        key,
+      );
+      if (prior) return requireSameMessage(readMessage(prior), message);
+      const { lastInsertRowid } = this.writer.run(
+        'INSERT INTO messages(task_id,agent,session_id,sent_at,text,key) VALUES (?,?,?,?,?,?)',
+        taskId,
+        source.agent,
+        source.sessionId ?? null,
+        sentAt,
+        text,
+        key,
+      );
+      return { ...message, id: Number(lastInsertRowid) };
+    });
+  }
+
+  private messageRange(range: MessageRange) {
+    const conditions = messageConditions(range);
+    return {
+      where: ['1', ...conditions.map(({ condition }) => `${condition}?`)].join(' AND '),
+      values: conditions.map(({ value }) => value),
+    };
+  }
+
+  async messages(range: MessageRange, limit = -1) {
+    const { where, values } = this.messageRange(range);
+    return this.reader
+      .all<MessageRow>(
+        `SELECT ${messageColumns} FROM messages WHERE ${where} ORDER BY id DESC LIMIT ?`,
+        ...values,
+        limit,
+      )
+      .map(readMessage)
+      .reverse();
+  }
+
+  async countMessages(range: MessageRange) {
+    const { where, values } = this.messageRange(range);
+    return this.reader.get<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM messages WHERE ${where}`,
+      ...values,
+    )!.total;
+  }
+
+  // A copy does not know the numbers that were given after it. A conversation can still name one of
+  // them, so nothing else gets it.
+  skipNumbers() {
+    this.writer.database.exec(`BEGIN IMMEDIATE;
+      INSERT INTO sqlite_sequence(name,seq)
+        SELECT value,0 FROM json_each('["tasks","events","messages"]')
+        WHERE value NOT IN (SELECT name FROM sqlite_sequence);
+      UPDATE sqlite_sequence SET seq=seq+CASE name WHEN 'tasks' THEN 1000 ELSE 10000 END;
+      COMMIT`);
+  }
+
   verify() {
-    const { quick_check: result } = this.reader.get<{ quick_check: string }>(
-      'PRAGMA quick_check(1)',
-    )!;
-    if (result !== 'ok')
-      throw new JournalDamageError('The journal database failed its integrity check.');
+    verifyJournal(this.reader.database);
   }
 
   // A consistent copy taken while the journal stays available.

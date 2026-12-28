@@ -10,12 +10,11 @@ import { WorkContextProvider } from '../ui/WorkContext.js';
 
 const day = '2026-12-03';
 const timezone = 'America/Sao_Paulo';
-const uuid = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 const instant = (hour: number) => `${day}T${String(hour).padStart(2, '0')}:00:00-03:00`;
 
 function task(value: number, overrides: Partial<Task> = {}): Task {
   return {
-    id: uuid(value),
+    id: value,
     title: `Task ${value}`,
     context: 'Synthetic QA',
     company: '',
@@ -35,7 +34,7 @@ function event(
   overrides: Partial<WorkEvent> = {},
 ): WorkEvent {
   return {
-    id: uuid(value + 1000),
+    id: value + 1000,
     taskId: target.id,
     kind: 'work_recorded',
     note: `Observation ${value}`,
@@ -107,7 +106,7 @@ test('a newly requested intention precedes six older results regardless of task 
   assert.equal(digest.items[0].facts[0].outcome, 'planned');
   assert.deepEqual(
     digest.items.map((item) => item.taskId),
-    [7, 6, 5, 4, 3, 2, 1].map(uuid),
+    [7, 6, 5, 4, 3, 2, 1],
   );
 });
 
@@ -212,7 +211,8 @@ test('the rendered home summary places a new request in the first five cards wit
   assert.equal((html.match(/View more tasks/g) ?? []).length, 1);
   assert.ok(html.indexOf('Latest request') < html.indexOf('Task 6'));
   assert.match(html, /Planned/);
-  assert.match(html, /href="\/task\/[^"]+\?context=Synthetic\+QA"/);
+  assert.match(html, /href="\/task\/7\?context=Synthetic\+QA"/);
+  assert.match(html, />#7</);
 });
 
 test('a home summary with only an intention has a task card without a false empty state', () => {

@@ -207,7 +207,7 @@ test('one stdio bridge recovers a stopped backend with concurrent requests and i
   const current = await session();
   const { client, transport, url, directory } = current;
   try {
-    const created = decode<{ task: { id: string }; event: { id: string } }>(
+    const created = decode<{ task: { id: number }; event: { id: number } }>(
       await client.callTool({
         name: 'wid_create_task',
         arguments: {
@@ -237,10 +237,10 @@ test('one stdio bridge recovers a stopped backend with concurrent requests and i
     assert.ok(
       decode<{ name: string }[]>(contexts).some((context) => context.name === 'Recovery QA'),
     );
-    assert.equal(decode<{ tasks: { id: string }[] }>(tasks).tasks[0].id, created.task.id);
-    const firstEvent = decode<{ event: { id: string } }>(first).event;
-    assert.equal(decode<{ event: { id: string } }>(duplicate).event.id, firstEvent.id);
-    const stored = decode<{ records: number; events: { id: string }[] }>(
+    assert.equal(decode<{ tasks: { id: number }[] }>(tasks).tasks[0].id, created.task.id);
+    const firstEvent = decode<{ event: { id: number } }>(first).event;
+    assert.equal(decode<{ event: { id: number } }>(duplicate).event.id, firstEvent.id);
+    const stored = decode<{ records: number; events: { id: number }[] }>(
       await client.callTool({ name: 'wid_get_task', arguments: { taskId: created.task.id } }),
     );
     assert.equal(stored.records, 2);
@@ -248,7 +248,7 @@ test('one stdio bridge recovers a stopped backend with concurrent requests and i
       stored.events.map((event) => event.id),
       [firstEvent.id, created.event.id],
     );
-    const found = decode<{ total: number; matches: { eventId: string }[] }>(
+    const found = decode<{ total: number; matches: { eventId: number }[] }>(
       await client.callTool({
         name: 'wid_search_history',
         arguments: { query: 'temporary backend', context: 'recovery qa' },
@@ -282,6 +282,40 @@ test('stdio recovery respects an explicit stop and resumes only after desired st
       [],
     );
     assert.equal(transport.pid, bridgePid);
+  } finally {
+    await current.close();
+  }
+});
+
+test('a stop ends the wait of an agent for a message, and the next call continues', async () => {
+  const current = await session();
+  try {
+    const { client, directory, url } = current;
+    const { task } = decode<{ task: { id: number } }>(
+      await client.callTool({
+        name: 'wid_create_task',
+        arguments: { title: 'Wait for another agent', idempotencyKey: 'wait:create' },
+      }),
+    );
+    const waiting = client.callTool({
+      name: 'wid_read_messages',
+      arguments: { taskId: task.id, waitSeconds: 50 },
+    });
+    await new Promise((done) => setTimeout(done, 500));
+    await stopBackend(url, directory);
+    assert.deepEqual(decode<{ messages: unknown[] }>(await waiting).messages, []);
+    const sent = decode<{ sent: number; last: number }>(
+      await client.callTool({
+        name: 'wid_send_message',
+        arguments: {
+          taskId: task.id,
+          text: 'Still here after the restart.',
+          waitSeconds: 1,
+          idempotencyKey: 'wait:message',
+        },
+      }),
+    );
+    assert.deepEqual([sent.sent, sent.last], [1, 1]);
   } finally {
     await current.close();
   }
