@@ -41,6 +41,13 @@ export const isInstalledProgram = (cliPath: string) =>
 export const terminalCommand = (cliPath: string) =>
   usesWindowsService() ? `& "${process.execPath}" "${cliPath}"` : 'wid';
 
+// PowerShell looks for a command in every module on the computer until it finds it. With the modules
+// of Azure, this took 20 to 40 seconds, longer than WID waits. These modules load without a search.
+export const loadModules = (...names: string[]) =>
+  ['Microsoft.PowerShell.Utility', ...names]
+    .map((name) => `Import-Module "$PSHOME\\Modules\\${name}"`)
+    .join('\n');
+
 // The npm package has no program of its own for Windows, so PowerShell compiles these files of it.
 export const compileNative = (...files: string[]) => {
   const root = import.meta.url.endsWith('.ts') ? '../..' : '../../..';

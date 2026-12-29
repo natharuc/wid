@@ -29,24 +29,30 @@ const decodeConfig = (script: string) =>
   JSON.parse(Buffer.from(script.match(/FromBase64String\('([^']+)'\)/)![1], 'base64').toString());
 const decodeAction = (arguments_: string) =>
   Buffer.from(arguments_.split(' ').at(-1)!, 'base64').toString('utf16le');
+// What versions before 0.15 registered.
+const { directory, nodePath, cliPath } = config;
+const earlierPaths = Buffer.from(JSON.stringify({ directory, nodePath, cliPath }));
+const earlierProgram = `$ErrorActionPreference = 'Stop'
+$config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${earlierPaths.toString('base64')}')) | ConvertFrom-Json
+& $config.nodePath $config.cliPath 'supervise' '--data-dir' $config.directory
+exit $LASTEXITCODE`;
+const earlierArguments = `-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${Buffer.from(earlierProgram, 'utf16le').toString('base64')}`;
 
 test('autostart preserves literal paths and starts a limited task at logon and every minute', () => {
   const script = autostartScript('install', config);
   const definition = decodeConfig(script);
   const action = decodeAction(definition.arguments);
-  assert.deepEqual(decodeConfig(action), {
-    directory: config.directory,
-    nodePath: config.nodePath,
-    cliPath: config.cliPath,
-  });
+  assert.deepEqual(
+    [...action.matchAll(/FromBase64String\('([^']+)'\)/g)].map(([, text]) =>
+      Buffer.from(text, 'base64').toString(),
+    ),
+    [config.nodePath, config.cliPath, config.directory],
+  );
   assert.equal(definition.taskName, `WID-${config.instanceId}`);
   assert.equal(definition.workingDirectory, win32.dirname(config.nodePath));
   assert.ok(!script.includes("O'Brien"));
   assert.ok(!action.includes("O'Brien"));
-  assert.match(
-    action,
-    /& \$config\.nodePath \$config\.cliPath 'supervise' '--data-dir' \$config\.directory/,
-  );
+  assert.match(action, /^& \(.+\) \(.+\) 'supervise' '--data-dir' \(.+\)$/m);
   assert.match(action, /exit \$LASTEXITCODE/);
   assert.match(action, /^\$ErrorActionPreference = 'Stop'/);
   assert.match(
@@ -141,7 +147,7 @@ interface NativeFixture {
   existing?: boolean;
   earlier?: boolean;
   state?: string;
-  foreign?: 'description' | 'action' | 'folder' | 'owner' | 'privilege' | 'logon';
+  foreign?: 'description' | 'action' | 'program' | 'folder' | 'owner' | 'privilege' | 'logon';
   denied?: boolean;
   recovery?: 'indefinite' | 'expired';
 }
@@ -151,7 +157,7 @@ interface NativeResult {
   calls: string[];
   task?: {
     State: string;
-    Actions: Array<{ WorkingDirectory: string }>;
+    Actions: Array<{ Arguments: string; WorkingDirectory: string }>;
     Settings: Record<string, unknown>;
     Principal: { LogonType: string; RunLevel: string };
     Triggers: Array<{ AtLogOn?: boolean; Repetition?: { Interval: string; Duration?: string } }>;
@@ -162,9 +168,11 @@ function nativeFixture(fixture: NativeFixture = {}) {
   let result: NativeResult | undefined;
   const runner = async (script: string) => {
     const definition = decodeConfig(script);
-    const encoded = Buffer.from(JSON.stringify({ definition, fixture })).toString('base64');
-    // ScheduledTasks cannot autoload. Every task cmdlet below is an in-process mock.
+    const setup = { definition, fixture, earlierArguments };
+    const encoded = Buffer.from(JSON.stringify(setup)).toString('base64');
+    // ScheduledTasks cannot load. Every task cmdlet below is an in-process mock.
     const harness = `Import-Module Microsoft.PowerShell.Utility
+function Import-Module {}
 $PSModuleAutoLoadingPreference = 'None'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -174,7 +182,7 @@ $script:task = $null
 if ($setup.fixture.existing) {
   $script:task = [pscustomobject]@{
     Description = $setup.definition.description
-    Actions = @([pscustomobject]@{Execute=$setup.definition.executable;Arguments=$setup.definition.arguments;WorkingDirectory=if ($setup.fixture.earlier) {$setup.definition.earlierDirectory} else {$setup.definition.workingDirectory}})
+    Actions = @([pscustomobject]@{Execute=$setup.definition.executable;Arguments=if ($setup.fixture.earlier) {$setup.earlierArguments} else {$setup.definition.arguments};WorkingDirectory=if ($setup.fixture.earlier) {$setup.definition.earlierDirectory} else {$setup.definition.workingDirectory}})
     Principal = [pscustomobject]@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;LogonType='Interactive';RunLevel='Limited'}
     Triggers = @([pscustomobject]@{AtLogOn=$true})
     State = if ($setup.fixture.state) {$setup.fixture.state} else {'Ready'}
@@ -186,6 +194,7 @@ if ($setup.fixture.existing) {
   switch ($setup.fixture.foreign) {
     'description' {$script:task.Description='Someone else'}
     'action' {$script:task.Actions[0].Execute='C:\\Other\\task.exe'}
+    'program' {$script:task.Actions[0].Arguments+=' '}
     'folder' {$script:task.Actions[0].WorkingDirectory='C:\\Other'}
     'owner' {$script:task.Principal.UserId='S-1-5-999999-123456'}
     'privilege' {$script:task.Principal.RunLevel='Highest'}
@@ -315,6 +324,7 @@ test(
     for (const foreign of [
       'description',
       'action',
+      'program',
       'folder',
       'owner',
       'privilege',
@@ -328,14 +338,16 @@ test(
 );
 
 test(
-  'the task of a version that worked in the folder of the package is known and gets another folder',
+  'the task of a version before 0.15 is known, and an installation renews its program and folder',
   { skip: process.platform !== 'win32' },
   async () => {
     const task = nativeFixture({ existing: true, earlier: true });
     assert.equal((await task.manager.status()).installed, true);
     assert.equal(task.result().task?.Actions[0].WorkingDirectory, win32.dirname(config.cliPath));
+    assert.equal(task.result().task?.Actions[0].Arguments, earlierArguments);
     await task.manager.install();
     assert.equal(task.result().task?.Actions[0].WorkingDirectory, win32.dirname(config.nodePath));
+    assert.doesNotMatch(decodeAction(task.result().task!.Actions[0].Arguments), /ConvertFrom-Json/);
   },
 );
 

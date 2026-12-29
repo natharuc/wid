@@ -28,7 +28,7 @@ async function processIdentity(pid: number): Promise<ProcessIdentity> {
         })) as string;
         return { alive: true, birth, startedAt: Date.parse(birth) };
       }
-      const command = `$p=Get-Process -Id ${pid} -ErrorAction Stop;$p.StartTime.ToUniversalTime().ToString('O')`;
+      const command = `[Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().ToString('O')`;
       const { stdout } = await execute(
         win32.join(
           process.env.SystemRoot ?? 'C:\\Windows',

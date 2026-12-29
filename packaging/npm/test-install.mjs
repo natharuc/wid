@@ -218,6 +218,8 @@ try {
   await test('WID leaves nothing in the agents when it is removed', remove);
 
   await offer(publishedFile);
+  // Before 0.15, WID did not start on a computer with many PowerShell modules, as those of GitHub.
+  if (published.version.startsWith('0.14.')) env.PSModulePath = '';
   await type(`npm install -g wid-diary@${published.version}`);
   await type('wid start --background');
   assert.equal(await health(), published.version);
@@ -230,6 +232,7 @@ try {
       context: 'Update test',
       idempotencyKey: 'npm:create',
     });
+    delete env.PSModulePath;
     let updating = true;
     const update = type('npx --yes wid-diary@latest').finally(() => (updating = false));
     let records = 1;

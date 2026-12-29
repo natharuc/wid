@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
-import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
+import { loadModules, runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 import {
   networkCollectionSchema,
   networkPhysicalAdapterLimit,
@@ -23,6 +23,7 @@ const adapterCounterSample = networkCollectionSchema.pick({
 const counterScript = `
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+${loadModules('NetAdapter')}
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { exit 2 }
 

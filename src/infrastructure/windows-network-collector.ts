@@ -9,7 +9,12 @@ import {
   networkRowLimit,
 } from '../domain/network-snapshot.js';
 import { collectPhysicalAdapterCounters } from './windows-machine-network-counters.js';
-import { compileNative, runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
+import {
+  compileNative,
+  loadModules,
+  runWindowsRuntime,
+  windowsRuntimeExecutable,
+} from './windows-runtime.js';
 
 const maxProcesses = 128;
 const ownerQueries = 8;
@@ -32,6 +37,7 @@ function snapshotScript(names: readonly string[], processIds: readonly number[] 
     : '';
   return `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+${loadModules('CimCmdlets')}
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $names = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedNames}')) | ConvertFrom-Json
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId

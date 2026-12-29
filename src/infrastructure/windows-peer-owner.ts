@@ -1,7 +1,12 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
-import { compileNative, runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
+import {
+  compileNative,
+  loadModules,
+  runWindowsRuntime,
+  windowsRuntimeExecutable,
+} from './windows-runtime.js';
 
 export interface TcpPeerEndpoints {
   localAddress: string;
@@ -29,6 +34,7 @@ async function askPowerShell(serverPort: number, clientPort: number, timeout: nu
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
+  ${loadModules()}
   ${compileNative('WindowsConnections.cs', 'WindowsSession.cs')}
   [WindowsSession]::VerifyPeer(${serverPort}, ${clientPort})
 } catch {
