@@ -11,7 +11,7 @@ import {
 import { api, type ServiceStatus } from './api';
 import { RequestError } from './session';
 
-export type Connection = 'connecting' | 'online' | 'offline' | 'denied';
+export type Connection = 'connecting' | 'online' | 'offline' | 'checking' | 'denied';
 interface Live {
   status?: ServiceStatus;
   connection: Connection;
@@ -20,7 +20,12 @@ interface Live {
   updated: boolean;
   refresh: () => Promise<void>;
 }
-const LiveStatus = createContext<Live | undefined>(undefined);
+export const LiveStatus = createContext<Live | undefined>(undefined);
+
+// What WID said about this browser. Any other failure means that it did not answer.
+const refusals: Record<number, Connection> = { 403: 'denied', 503: 'checking' };
+export const connectionAfter = (error: Error): Connection =>
+  (error instanceof RequestError && refusals[error.status]) || 'offline';
 
 // One small request tells whether anything changed. Pages load data again only when it did.
 export function LiveProvider({ children }: { children: ReactNode }) {
@@ -44,9 +49,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           setProblem('');
         },
         (error: Error) => {
-          setConnection(
-            error instanceof RequestError && error.status === 403 ? 'denied' : 'offline',
-          );
+          setConnection(connectionAfter(error));
           setProblem(error.message);
         },
       )

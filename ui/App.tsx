@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { AgentsPage } from './AgentsPage';
+import { ConnectionScreen } from './Connection';
 import { JournalPage } from './JournalPage';
 import { useLive } from './live';
 import { mainPages, pageFromPath, type Page } from './navigation';
@@ -10,7 +11,7 @@ import { usePlace } from './router';
 import { SearchPage } from './SearchPage';
 import { SecurityPage } from './SecurityPage';
 import { SettingsPage } from './SettingsPage';
-import { ConnectionScreen, Shell } from './Shell';
+import { Shell } from './Shell';
 import { TaskPage } from './TaskPage';
 import { TasksPage } from './TasksPage';
 import { UsagePage } from './UsagePage';

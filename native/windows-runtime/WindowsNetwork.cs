@@ -12,8 +12,6 @@ internal static class WindowsNetwork
     private const int SocketLimit = 250;
     private const int AdapterLimit = 16;
     private const string ProcessColumns = "SELECT Name,ProcessId,CreationDate FROM Win32_Process WHERE ";
-    private const string TcpColumns = "SELECT LocalAddress,LocalPort,RemoteAddress,RemotePort,OwningProcess,CreationTime FROM MSFT_NetTCPConnection WHERE State=5 AND ";
-    private const string UdpColumns = "SELECT LocalAddress,LocalPort,OwningProcess,CreationTime FROM MSFT_NetUDPEndpoint WHERE ";
 
     internal sealed class Request
     {
@@ -36,8 +34,8 @@ internal static class WindowsNetwork
                 request.processIds.Any(pid => pid == 0))))
             throw new ArgumentException("Invalid WID network scope.");
 
-        int session = WindowsManagement.Session();
-        string sid = WindowsManagement.CurrentOwner();
+        int session = WindowsSession.Id();
+        string sid = WindowsSession.Owner();
         var names = new HashSet<string>(request.names, StringComparer.Ordinal);
         string predicate = String.Join(" OR ", names.Select(ProcessPredicate));
         string scope = "SessionId=" + session + " AND (" + predicate + ")";
@@ -50,7 +48,8 @@ internal static class WindowsNetwork
             if (++candidates > CandidateLimit) break;
             string birth = WindowsManagement.Text(process, "CreationDate");
             string name = WindowsManagement.Text(process, "Name");
-            if (birth == null || name == null || !WindowsManagement.OwnedBy(process, sid))
+            uint pid = WindowsManagement.Number(process, "ProcessId");
+            if (birth == null || name == null || !WindowsSession.Owns(pid, sid))
             {
                 skipped++;
                 continue;
@@ -58,16 +57,14 @@ internal static class WindowsNetwork
             string executable = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                 ? name.Substring(0, name.Length - 4).ToLowerInvariant() : name.ToLowerInvariant();
             string app = AgentExecutableIdentity.Classify(process, executable, birth, session, names);
-            if (app != null) owners.Add(WindowsManagement.Number(process, "ProcessId"),
-                new Owner { Name = name, Birth = birth, Application = app });
+            if (app != null) owners.Add(pid, new Owner { Name = name, Birth = birth, Application = app });
         }
 
         var sockets = new List<KeyValuePair<uint, object>>();
         if (owners.Count != 0)
         {
-            string filter = "(" + ProcessIds(owners.Keys, "OwningProcess") + ")";
-            AddSockets(sockets, owners, TcpColumns + filter, "tcp");
-            if (sockets.Count <= SocketLimit) AddSockets(sockets, owners, UdpColumns + filter, "udp");
+            AddSockets(sockets, owners, WindowsConnections.Tcp(), "tcp");
+            if (sockets.Count <= SocketLimit) AddSockets(sockets, owners, WindowsConnections.Udp(), "udp");
         }
         bool truncated = candidates > CandidateLimit || sockets.Count > SocketLimit;
         var confirmed = ConfirmOwners(owners, session, sid);
@@ -93,33 +90,31 @@ internal static class WindowsNetwork
     }
 
     private static void AddSockets(List<KeyValuePair<uint, object>> sockets, Dictionary<uint, Owner> owners,
-        string query, string protocol)
+        IEnumerable<WindowsConnection> connections, string protocol)
     {
-        bool tcp = protocol == "tcp";
-        foreach (var socket in WindowsManagement.Query(WindowsManagement.Network, query))
+        foreach (var connection in connections)
         {
-            uint pid = WindowsManagement.Number(socket, "OwningProcess");
             Owner owner;
-            if (!owners.TryGetValue(pid, out owner)) continue;
-            sockets.Add(new KeyValuePair<uint, object>(pid, new {
+            if (!owners.TryGetValue(connection.OwningProcess, out owner)) continue;
+            bool remote = connection.RemoteAddress != null;
+            sockets.Add(new KeyValuePair<uint, object>(connection.OwningProcess, new {
                 application = owner.Application,
                 protocol,
-                localAddress = WindowsManagement.Text(socket, "LocalAddress"),
-                localPort = WindowsManagement.Number(socket, "LocalPort"),
-                remoteAddress = tcp ? WindowsManagement.Text(socket, "RemoteAddress") : null,
-                remotePort = tcp ? (uint?)WindowsManagement.Number(socket, "RemotePort") : null,
-                secondsAfterStart = SecondsAfterStart(socket, owner)
+                localAddress = connection.LocalAddress.ToString(),
+                localPort = connection.LocalPort,
+                remoteAddress = remote ? connection.RemoteAddress.ToString() : null,
+                remotePort = remote ? (ushort?)connection.RemotePort : null,
+                secondsAfterStart = SecondsAfterStart(connection, owner)
             }));
             if (sockets.Count > SocketLimit) break;
         }
     }
 
-    private static long? SecondsAfterStart(ManagementObject socket, Owner owner)
+    private static long? SecondsAfterStart(WindowsConnection connection, Owner owner)
     {
-        string created = WindowsManagement.Text(socket, "CreationTime");
-        if (created == null) return null;
-        return (long)(ManagementDateTimeConverter.ToDateTime(created) -
-            ManagementDateTimeConverter.ToDateTime(owner.Birth)).TotalSeconds;
+        if (connection.CreationTime == null) return null;
+        return (long)(connection.CreationTime.Value -
+            ManagementDateTimeConverter.ToDateTime(owner.Birth).ToUniversalTime()).TotalSeconds;
     }
 
     private static HashSet<uint> ConfirmOwners(Dictionary<uint, Owner> owners, int session, string sid)
@@ -134,50 +129,16 @@ internal static class WindowsNetwork
                 uint pid = WindowsManagement.Number(process, "ProcessId");
                 Owner prior;
                 if (owners.TryGetValue(pid, out prior) && prior.Name == WindowsManagement.Text(process, "Name") &&
-                    prior.Birth == WindowsManagement.Text(process, "CreationDate") && WindowsManagement.OwnedBy(process, sid))
+                    prior.Birth == WindowsManagement.Text(process, "CreationDate") && WindowsSession.Owns(pid, sid))
                     confirmed.Add(pid);
             }
         }
         return confirmed;
     }
 
-    internal static bool VerifyPeer(ushort serverPort, ushort clientPort)
-    {
-        if (serverPort == 0 || clientPort == 0 || clientPort == serverPort) return false;
-        int session = WindowsManagement.Session();
-        string owner = WindowsManagement.CurrentOwner();
-        string query = TcpColumns + "LocalAddress='127.0.0.1' AND RemoteAddress='127.0.0.1' AND LocalPort=" +
-            clientPort + " AND RemotePort=" + serverPort;
-        var first = ReadPeer(query);
-        if (first == null || first.Item1 == 0 || first.Item2 == null) return false;
-        string birth = OwnedProcessBirth(first.Item1, session, owner);
-        return birth != null && first.Equals(ReadPeer(query)) &&
-            birth == OwnedProcessBirth(first.Item1, session, owner);
-    }
-
-    private static Tuple<uint, string> ReadPeer(string query)
-    {
-        Tuple<uint, string> peer = null;
-        foreach (var socket in WindowsManagement.Query(WindowsManagement.Network, query))
-        {
-            if (peer != null) return null;
-            peer = Tuple.Create(WindowsManagement.Number(socket, "OwningProcess"),
-                WindowsManagement.Text(socket, "CreationTime"));
-        }
-        return peer;
-    }
-
-    private static string OwnedProcessBirth(uint pid, int session, string owner)
-    {
-        foreach (var process in WindowsManagement.Query(WindowsManagement.Processes,
-            ProcessColumns + "ProcessId=" + pid + " AND SessionId=" + session))
-            if (WindowsManagement.OwnedBy(process, owner)) return WindowsManagement.Text(process, "CreationDate");
-        return null;
-    }
-
     internal static object AdapterCounters()
     {
-        WindowsManagement.Session();
+        WindowsSession.Id();
         var adapters = new List<Tuple<uint, string, Guid>>();
         foreach (var adapter in WindowsManagement.Query(WindowsManagement.Network,
             "SELECT Name,InterfaceGuid,InterfaceIndex FROM MSFT_NetAdapter WHERE HardwareInterface=TRUE AND InterfaceOperationalStatus=1"))

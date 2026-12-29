@@ -52,6 +52,7 @@ test('journal, agent and MCP routes require a verified browser or the local key'
   await settings.update((current) => ({ ...current, agents: { ...current.agents, codex: true } }));
   const key = new JournalKey(directory);
   let peerOwned = false;
+  let answered = true;
   let stopped = 0;
   const aiHistory = new AiHistory({
     directory,
@@ -69,7 +70,10 @@ test('journal, agent and MCP routes require a verified browser or the local key'
     access: {
       authorizes: (header) => key.authorizes(header),
       prove: (challenge) => key.prove(challenge),
-      browserSessions: new NetworkBrowserSessions(async () => peerOwned),
+      browserSessions: new NetworkBrowserSessions(async () => {
+        if (!answered) throw new Error('Windows did not answer in time.');
+        return peerOwned;
+      }),
     },
     onShutdown: () => stopped++,
   });
@@ -122,8 +126,18 @@ test('journal, agent and MCP routes require a verified browser or the local key'
       method: 'POST',
       headers: { ...headers, Origin: origin, 'Sec-Fetch-Site': 'same-origin' },
     });
-  assert.equal((await open()).status, 403);
+  const refusal = await open();
+  assert.equal(refusal.status, 403);
+  assert.match(((await refusal.json()) as { error: string }).error, /your Windows session/);
   peerOwned = true;
+  // No answer from Windows is neither a session nor a refusal, and the next request asks again.
+  answered = false;
+  const unfinished = await open();
+  assert.equal(unfinished.status, 503);
+  assert.deepEqual(await unfinished.json(), {
+    error: 'Windows has not confirmed this browser yet. Try again shortly.',
+  });
+  answered = true;
   assert.equal((await open('http://localhost:1')).status, 403);
   const session = await open();
   assert.equal(session.status, 200);

@@ -59,7 +59,7 @@ internal static class WindowsRuntime
         if (arguments.Length == 1 && arguments[0] == "adapter-counters")
             return WindowsNetwork.AdapterCounters();
         if (arguments.Length == 3 && arguments[0] == "verify-peer")
-            return WindowsNetwork.VerifyPeer(UInt16.Parse(arguments[1]), UInt16.Parse(arguments[2]));
+            return WindowsSession.VerifyPeer(UInt16.Parse(arguments[1]), UInt16.Parse(arguments[2]));
         if (arguments.Length == 4 && arguments[0] == "verify-package")
             return WindowsPackageVerification.Matches(arguments[1], arguments[2], new Version(arguments[3]));
         if (arguments.Length == 7 && arguments[0] == "install-signed-package")

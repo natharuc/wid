@@ -26,6 +26,8 @@
     "brand/05-check/logo",
     "docs/network-snapshots.md",
     "native/windows-etw/README.md",
+    "native/windows-runtime/WindowsConnections.cs",
+    "native/windows-runtime/WindowsSession.cs",
     "README.md",
     "LICENSE"
   ],

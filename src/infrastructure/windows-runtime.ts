@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -37,6 +38,17 @@ export const isInstalledProgram = (cliPath: string) =>
 // The installer adds no command to PATH, so its terminal commands need the full paths.
 export const terminalCommand = (cliPath: string) =>
   usesWindowsService() ? `& "${process.execPath}" "${cliPath}"` : 'wid';
+
+// The npm package has no program of its own for Windows, so PowerShell compiles these files of it.
+export const compileNative = (...files: string[]) => {
+  const root = import.meta.url.endsWith('.ts') ? '../..' : '../../..';
+  const paths = files.map((file) => {
+    const path = fileURLToPath(new URL(`${root}/native/windows-runtime/${file}`, import.meta.url));
+    const encoded = Buffer.from(path).toString('base64');
+    return `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')))`;
+  });
+  return `Add-Type -LiteralPath ${paths.join(', ')}`;
+};
 
 export async function runWindowsRuntime(
   executable: string,

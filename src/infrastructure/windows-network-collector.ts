@@ -9,7 +9,7 @@ import {
   networkRowLimit,
 } from '../domain/network-snapshot.js';
 import { collectPhysicalAdapterCounters } from './windows-machine-network-counters.js';
-import { runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
+import { compileNative, runWindowsRuntime, windowsRuntimeExecutable } from './windows-runtime.js';
 
 const maxProcesses = 128;
 const ownerQueries = 8;
@@ -37,6 +37,7 @@ $names = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedN
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($sessionId -eq 0) { exit 2 }
+${compileNative('WindowsConnections.cs')}
 
 # Windows takes about half a second to name the owner of one process, so ask for several at a time.
 function Get-OwnedProcesses($processes) {
@@ -148,15 +149,8 @@ function Get-ApplicationScope($candidate) {
 }
 
 function Get-ScopedEndpoints($protocol, [uint32[]]$processIds) {
-  try {
-    if ($protocol -eq 'tcp') {
-      Get-NetTCPConnection -State Established -OwningProcess $processIds | Select-Object -First ${networkRowLimit + 1}
-    } else {
-      Get-NetUDPEndpoint -OwningProcess $processIds | Select-Object -First ${networkRowLimit + 1}
-    }
-  } catch {
-    if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw }
-  }
+  $endpoints = if ($protocol -eq 'tcp') { [WindowsConnections]::Tcp() } else { [WindowsConnections]::Udp() }
+  $endpoints | Where-Object { $processIds -contains $_.OwningProcess } | Select-Object -First ${networkRowLimit + 1}
 }
 
 # A process that still has its name and start is the one whose owner was read, and not a later one with its number.

@@ -284,7 +284,7 @@ On Windows, only your account, the Windows service and administrators can open t
 
 WID listens only on `127.0.0.1` and refuses requests from other sites.
 
-- **Browser:** the dashboard opens a session of 30 minutes and renews it by itself. On Windows, WID opens it only for a browser of your Windows account and session. On other systems, any browser on the computer can open it.
+- **Browser:** the dashboard opens a session of 30 minutes and renews it by itself. On Windows, WID opens it only for a browser of your Windows account and session. While Windows has not confirmed the browser, the page says so and tries again. On other systems, any browser on the computer can open it.
 - **Agents over stdio**, the default: they read the local key by themselves and start WID when it is not running. Before they send anything, they check that the program on the port holds the same key.
 - **Programs that use the address:** send the key that `wid access` prints, as `Authorization: Bearer <key>`. The MCP address is `http://127.0.0.1:4318/mcp/{agent}`, with `codex`, `claude`, `cursor`, `copilot`, `gemini` or `opencode`. The agent must be turned on.
 

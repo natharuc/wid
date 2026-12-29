@@ -28,10 +28,13 @@ for (const [address, protocol] of [['127.0.0.1', 'udp4'], ['::1', 'udp6']]) {
   const client = connect(server.address().port, address);
   sockets.push(client);
   await once(client, 'connect');
-  const udp = createSocket(protocol);
-  sockets.push(udp);
+  // Several sockets of a program on one address and port are one endpoint.
+  const [udp, same] = [1, 2].map(() => createSocket({ type: protocol, reuseAddr: true }));
+  sockets.push(udp, same);
   udp.bind(0, address);
   await once(udp, 'listening');
+  same.bind(udp.address().port, address);
+  await once(same, 'listening');
   endpoints.push({ address, tcpPort: server.address().port, udpPort: udp.address().port });
 }
 function closeSockets() {

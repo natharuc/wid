@@ -80,22 +80,30 @@ export function NetworkPage() {
 type Access = { state: 'opening' | 'open' | 'unavailable' } | { state: 'failed'; message: string };
 function useNetworkAccess(): Access {
   const [access, setAccess] = useState<Access>({ state: 'opening' });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let mounted = true;
+    let timer: number | undefined;
     startNetworkSession().then(
       () => mounted && setAccess({ state: 'open' }),
-      (error: Error) =>
-        mounted &&
+      (error: Error) => {
+        if (!mounted) return;
+        const status = error instanceof RequestError ? error.status : 0;
         setAccess(
-          error instanceof RequestError && [404, 501].includes(error.status)
+          [404, 501].includes(status)
             ? { state: 'unavailable' }
             : { state: 'failed', message: error.message },
-        ),
+        );
+        // Windows has not confirmed the browser yet.
+        if (status === 503)
+          timer = window.setTimeout(() => setAttempt((count) => count + 1), 4_000);
+      },
     );
     return () => {
       mounted = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [attempt]);
   return access;
 }
 

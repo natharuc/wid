@@ -39,29 +39,34 @@ export function openSession(endpoint: 'session' | 'network/session'): Promise<st
 }
 
 async function requestSession(endpoint: string) {
-  return fetch(`/api/${endpoint}`, {
+  const response = await fetch(`/api/${endpoint}`, {
     ...requestOptions,
     method: 'POST',
     headers: { 'X-WID-Client': 'wid', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     signal: AbortSignal.timeout(15_000),
   });
+  const answer = (await response.json().catch(() => ({}))) as {
+    token?: unknown;
+    error?: unknown;
+    busy?: unknown;
+  };
+  return { ...answer, status: response.status };
 }
 
 async function open(endpoint: string) {
-  let response = await requestSession(endpoint);
+  let answer = await requestSession(endpoint);
   // WID checks a few browsers at a time. Pages that open together wait for their turn.
   const deadline = Date.now() + 15_000;
-  while (response.status === 503 && Date.now() < deadline) {
+  while (answer.busy && Date.now() < deadline) {
     await new Promise((done) => setTimeout(done, 500));
-    response = await requestSession(endpoint);
+    answer = await requestSession(endpoint);
   }
-  const result = (await response.json().catch(() => ({}))) as { token?: unknown; error?: unknown };
-  if (!response.ok || typeof result.token !== 'string' || !result.token)
+  if (answer.status !== 200 || typeof answer.token !== 'string' || !answer.token)
     throw new RequestError(
-      typeof result.error === 'string' ? result.error : 'Could not open the local session.',
-      response.status,
+      typeof answer.error === 'string' ? answer.error : 'Could not open the local session.',
+      answer.status,
     );
-  token = result.token;
+  token = answer.token;
   try {
     sessionStorage.setItem(storageKey, token);
   } catch {

@@ -84,7 +84,8 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
 
 export function Problem({ message, retry }: { message: string; retry?: () => void }) {
   // One notice at the top already covers the whole page.
-  if (useConnection() === 'offline') return null;
+  const connection = useConnection();
+  if (connection === 'offline' || connection === 'checking') return null;
   return (
     <div role="alert" className={`alert ${alertTone.warning}`}>
       <TriangleAlert size={18} aria-hidden="true" />

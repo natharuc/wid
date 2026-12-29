@@ -33,7 +33,11 @@ export function openBrowserSession({
         .status(403)
         .json({ error: 'Open WID from a browser running in your Windows session.' });
     if (session.state === 'busy')
-      return void res.status(503).json({ error: 'WID is busy. Try again shortly.' });
+      return void res.status(503).json({ error: 'WID is busy. Try again shortly.', busy: true });
+    if (session.state === 'unchecked')
+      return void res.status(503).json({
+        error: 'Windows has not confirmed this browser yet. Try again shortly.',
+      });
     await initialize?.();
     if (req.socket.destroyed) return;
     res.json({ token: session.token });

@@ -31,7 +31,10 @@ import { classifyApplication } from './domain/ai-app-catalog.js';
 import { NetworkMcpAccess } from './interface/network-mcp.js';
 import { NetworkBrowserSessions } from './interface/network-browser-sessions.js';
 import { isInstalledProgram, terminalCommand } from './infrastructure/windows-runtime.js';
-import { verifyWindowsPeerOwner } from './infrastructure/windows-peer-owner.js';
+import {
+  verifyWindowsPeerOwner,
+  type TcpPeerEndpoints,
+} from './infrastructure/windows-peer-owner.js';
 import { suggestAgentApplications } from './domain/network-agent-scope.js';
 import { AiCallTelemetry } from './application/ai-call-telemetry.js';
 import { AiCallTelemetryFiles } from './infrastructure/ai-call-telemetry-files.js';
@@ -196,10 +199,23 @@ export async function runServer(directory: string) {
     const terminate = () => {
       void close('SIGTERM');
     };
+    let browserProblem = false;
+    const verifyBrowser = async (peer: TcpPeerEndpoints) => {
+      try {
+        const verified = await verifyWindowsPeerOwner(peer);
+        browserProblem = false;
+        return verified;
+      } catch (error) {
+        // The page asks again every few seconds.
+        if (!browserProblem) {
+          browserProblem = true;
+          await log.write('browser_check_unfinished', diagnosticError(error));
+        }
+        throw error;
+      }
+    };
     // Other systems have no peer check yet, so any local browser may open a session there.
-    const browserSessions = new NetworkBrowserSessions(
-      windows ? verifyWindowsPeerOwner : async () => true,
-    );
+    const browserSessions = new NetworkBrowserSessions(windows ? verifyBrowser : async () => true);
     const app = createApp({
       access: {
         // The network owner key also proves access to the user's private files.

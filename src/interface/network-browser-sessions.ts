@@ -32,6 +32,9 @@ export class NetworkBrowserSessions {
       const claim = `${this.now() + lifetimeMs}.${randomBytes(16).toString('base64url')}`;
       const token = `wid-browser.${claim}.${this.sign(authority, claim)}`;
       return { state: 'open', token } as const;
+    } catch {
+      // Windows gave no answer about this browser, which is not a refusal.
+      return { state: 'unchecked' } as const;
     } finally {
       this.pendingProofs--;
     }
