@@ -33,11 +33,19 @@ function wid { & "$env:ProgramFiles\WID\runtime\node.exe" "$env:ProgramFiles\WID
 On Windows, macOS or Linux with Node.js 22.13 or later:
 
 ```sh
+npx wid-diary@latest
+```
+
+npx asks whether it can download the package. Then the command installs WID for your account, starts it and shows its address. Run it again to update WID. If the Windows installer already added WID, the command changes nothing.
+
+The package is [wid-diary](https://www.npmjs.com/package/wid-diary), and the installation adds the command `wid`. `npm install wid-diary` alone only downloads the package. If you installed an earlier version from GitHub, remove it first with `npm uninstall -g @natharuc/wid`.
+
+On Windows, npx does not find `wid` when PATH is too long for `cmd.exe`. Install and start WID in two steps then:
+
+```sh
 npm install -g wid-diary
 wid start --background
 ```
-
-The package is [wid-diary](https://www.npmjs.com/package/wid-diary) and its command is `wid`. If you installed an earlier version from GitHub, remove it first with `npm uninstall -g @natharuc/wid`.
 
 ### Connect your agents
 
@@ -339,15 +347,7 @@ The task starts at logon and again every minute if it ended. `repair` adds this 
 
 `wid stop` keeps WID stopped until `wid start`, also with the service or the task. `wid status` shows the address, the state, the data folder and the logs. `wid --help` lists the commands.
 
-To update the npm package:
-
-```sh
-wid stop
-npm install -g wid-diary@latest
-wid start --background
-# Only if you use the scheduled task:
-wid autostart install
-```
+To update the npm package, run `npx wid-diary@latest`. It starts WID again with the new version. A scheduled task from version 0.14 or earlier keeps npm from replacing the package on Windows, so run `wid autostart remove` before that update and `wid autostart install` after it.
 
 An agent also starts WID when it is not running. If that agent runs inside an app that Windows isolates, such as the Claude desktop app, the files that WID then creates are visible only to that app. Use the scheduled task or the Windows installer to avoid this.
 
@@ -388,6 +388,7 @@ ui/                   dashboard, with React, DaisyUI and Tailwind
 site/                 public page
 native/               Windows service and runtime, in C#
 packaging/windows/    installer and signing
+packaging/npm/        test of the npm package
 brand/                logo files, current version in 05-check
 ```
 
@@ -397,7 +398,7 @@ The domain does not know HTTP, MCP, the dashboard or the database. [AGENTS.md](A
 
 - The journal contains only what agents recorded. It is not a complete list of your work or a timesheet.
 - AI usage covers only the conversation files of the agents [listed above](#conversation-files) on this computer. Chats in the browser and cloud sessions are not counted.
-- Automatic start, prompt checks and network data need Windows. The automated tests run on Windows.
+- Automatic start, prompt checks and network data need Windows. The automated tests run on Windows. On macOS and Linux, they only install, use, update and remove the npm package.
 - WID does not synchronize with GitHub, Azure DevOps or Slack.
 
 ## License
