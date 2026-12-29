@@ -40,7 +40,7 @@ test('autostart preserves literal paths and starts a limited task at logon and e
     cliPath: config.cliPath,
   });
   assert.equal(definition.taskName, `WID-${config.instanceId}`);
-  assert.equal(definition.workingDirectory, win32.dirname(config.cliPath));
+  assert.equal(definition.workingDirectory, win32.dirname(config.nodePath));
   assert.ok(!script.includes("O'Brien"));
   assert.ok(!action.includes("O'Brien"));
   assert.match(
@@ -139,8 +139,9 @@ test('invalid task identity and relative or multiline paths are rejected before 
 
 interface NativeFixture {
   existing?: boolean;
+  earlier?: boolean;
   state?: string;
-  foreign?: 'description' | 'action' | 'owner' | 'privilege' | 'logon';
+  foreign?: 'description' | 'action' | 'folder' | 'owner' | 'privilege' | 'logon';
   denied?: boolean;
   recovery?: 'indefinite' | 'expired';
 }
@@ -150,6 +151,7 @@ interface NativeResult {
   calls: string[];
   task?: {
     State: string;
+    Actions: Array<{ WorkingDirectory: string }>;
     Settings: Record<string, unknown>;
     Principal: { LogonType: string; RunLevel: string };
     Triggers: Array<{ AtLogOn?: boolean; Repetition?: { Interval: string; Duration?: string } }>;
@@ -172,7 +174,7 @@ $script:task = $null
 if ($setup.fixture.existing) {
   $script:task = [pscustomobject]@{
     Description = $setup.definition.description
-    Actions = @([pscustomobject]@{Execute=$setup.definition.executable;Arguments=$setup.definition.arguments;WorkingDirectory=$setup.definition.workingDirectory})
+    Actions = @([pscustomobject]@{Execute=$setup.definition.executable;Arguments=$setup.definition.arguments;WorkingDirectory=if ($setup.fixture.earlier) {$setup.definition.earlierDirectory} else {$setup.definition.workingDirectory}})
     Principal = [pscustomobject]@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;LogonType='Interactive';RunLevel='Limited'}
     Triggers = @([pscustomobject]@{AtLogOn=$true})
     State = if ($setup.fixture.state) {$setup.fixture.state} else {'Ready'}
@@ -184,6 +186,7 @@ if ($setup.fixture.existing) {
   switch ($setup.fixture.foreign) {
     'description' {$script:task.Description='Someone else'}
     'action' {$script:task.Actions[0].Execute='C:\\Other\\task.exe'}
+    'folder' {$script:task.Actions[0].WorkingDirectory='C:\\Other'}
     'owner' {$script:task.Principal.UserId='S-1-5-999999-123456'}
     'privilege' {$script:task.Principal.RunLevel='Highest'}
     'logon' {$script:task.Principal.LogonType='S4U'}
@@ -309,11 +312,30 @@ test(
   'PowerShell ownership guards reject foreign task definitions before any mutation',
   { skip: process.platform !== 'win32' },
   async () => {
-    for (const foreign of ['description', 'action', 'owner', 'privilege', 'logon'] as const) {
+    for (const foreign of [
+      'description',
+      'action',
+      'folder',
+      'owner',
+      'privilege',
+      'logon',
+    ] as const) {
       const fixture = nativeFixture({ existing: true, foreign });
       await assert.rejects(fixture.manager.install(), /does not belong/);
       assert.deepEqual(fixture.result().calls, []);
     }
+  },
+);
+
+test(
+  'the task of a version that worked in the folder of the package is known and gets another folder',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const task = nativeFixture({ existing: true, earlier: true });
+    assert.equal((await task.manager.status()).installed, true);
+    assert.equal(task.result().task?.Actions[0].WorkingDirectory, win32.dirname(config.cliPath));
+    await task.manager.install();
+    assert.equal(task.result().task?.Actions[0].WorkingDirectory, win32.dirname(config.nodePath));
   },
 );
 

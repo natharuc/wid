@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
@@ -55,6 +55,24 @@ async function unusedPort() {
   );
   return port;
 }
+
+test('WID in the background does not run in the folder of the program that starts it', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'wid-runtime-folder-'));
+  t.after(() => rm(directory, { recursive: true }));
+  await writeFile(join(directory, 'settings.json'), JSON.stringify({ port: await unusedPort() }));
+  const cliPath = join(directory, 'fixture.mjs');
+  const answer = join(directory, 'folder.txt');
+  await writeFile(
+    cliPath,
+    `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(answer)}, process.cwd());`,
+  );
+  await assert.rejects(
+    ensureServer(directory, { cliPath, autostart: false, timeoutMs: 1 }),
+    /did not start/,
+  );
+  await waitFor(() => exists(answer), 'The program did not start.');
+  assert.equal(await readFile(answer, 'utf8'), dirname(process.execPath));
+});
 
 test('runtime desired state is explicit and stopped prevents automatic startup', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wid-runtime-state-'));

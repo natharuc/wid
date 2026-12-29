@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { access } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -121,10 +121,19 @@ export async function ensureServer(directory: string, options: EnsureOptions = {
     await autostart.start();
   } else if (log) {
     await log.write('background_start_requested');
+    const node = options.nodePath ?? process.execPath;
     const child = spawn(
-      options.nodePath ?? process.execPath,
+      node,
       [...(options.nodeArgs ?? []), executable, 'serve', '--data-dir', resolve(directory)],
-      { detached: true, windowsHide: true, stdio: 'ignore', env: process.env },
+      {
+        // Windows lets nobody delete the folder in which a program runs, and an agent runs in a
+        // project. The folder of Node.js is in use anyway.
+        cwd: dirname(node),
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+        env: process.env,
+      },
     );
     child.once('error', (error) => {
       failure = error;

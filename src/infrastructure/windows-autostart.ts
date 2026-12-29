@@ -79,7 +79,9 @@ export function autostartScript(
     description: `WID managed autostart v1 (${config.instanceId})`,
     executable: powershellPath,
     arguments: `-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodeCommand(supervisor)}`,
-    workingDirectory: win32.dirname(normalized.cliPath),
+    workingDirectory: win32.dirname(normalized.nodePath),
+    // Versions before 0.15 worked in the folder of the package, so npm could not replace it.
+    earlierDirectory: win32.dirname(normalized.cliPath),
   };
 
   return `$ErrorActionPreference = 'Stop'
@@ -105,7 +107,7 @@ function Assert-Owned($task) {
   }
   if ($task.Description -cne $config.description -or $actions.Count -ne 1 -or
       $actions[0].Execute -ine $config.executable -or $actions[0].Arguments -cne $config.arguments -or
-      $actions[0].WorkingDirectory -ine $config.workingDirectory -or $principalSid -ne $userSid -or
+      @($config.workingDirectory, $config.earlierDirectory) -notcontains $actions[0].WorkingDirectory -or $principalSid -ne $userSid -or
       [string]$task.Principal.LogonType -ne 'Interactive' -or [string]$task.Principal.RunLevel -ne 'Limited') {
     throw 'A scheduled task with this name does not belong to this WID installation. No changes were made.'
   }
