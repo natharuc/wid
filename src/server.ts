@@ -1,5 +1,3 @@
-import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { TaskMessages } from './application/task-messages.js';
 import { WorkService } from './application/work-service.js';
@@ -19,6 +17,7 @@ import { createApp } from './interface/http.js';
 import { instanceId } from './infrastructure/runtime-identity.js';
 import { acquireRuntimeLease } from './infrastructure/runtime-lease.js';
 import { RuntimeLog, diagnosticError } from './infrastructure/runtime-log.js';
+import { isStandardDataDir } from './infrastructure/settings.js';
 import { NetworkFiles } from './infrastructure/network-files.js';
 import { NetworkSnapshots } from './application/network-snapshots.js';
 import { WindowsNetworkCollector } from './infrastructure/windows-network-collector.js';
@@ -80,9 +79,7 @@ export async function runServer(directory: string) {
     if (damagedFile) await log.write('settings_replaced', { damagedFile });
     const config = await settings.read();
     const windows = process.platform === 'win32';
-    const standardFolder =
-      resolve(directory).toLowerCase() ===
-      resolve(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), 'wid').toLowerCase();
+    const standardFolder = isStandardDataDir(directory);
     const defaultInstall = windows && standardFolder;
     // A folder that the person chose keeps the permissions it has.
     if (defaultInstall)

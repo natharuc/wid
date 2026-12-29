@@ -3,9 +3,9 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
-import { defaultDataDir } from '../infrastructure/settings.js';
+import { isStandardDataDir } from '../infrastructure/settings.js';
 import { isInstalledProgram, isTemporaryProgram } from '../infrastructure/windows-runtime.js';
 import { serviceUrl } from '../runtime.js';
 import { VERSION } from '../version.js';
@@ -88,7 +88,7 @@ export async function installWithNpm(
   if (running && running !== VERSION) await wid('service-stop');
   await wid('start', '--background');
   console.log(`WID ${VERSION} runs at ${url}`);
-  if (directory === resolve(defaultDataDir()))
+  if (isStandardDataDir(directory))
     console.log(
       'It turns on the agents that it finds on this computer. Open a new conversation in them to use it.',
     );

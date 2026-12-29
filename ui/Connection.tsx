@@ -100,6 +100,13 @@ export function ConnectionScreen() {
             ? 'Windows has not confirmed this browser yet. This page tries again by itself.'
             : problem}
         </p>
+        {connection === 'checking' && (
+          <p className="text-sm text-base-content/70">
+            If it takes more than a minute, the file <code>logs/backend.jsonl</code> in the data
+            folder of WID gives the reason. By default, this folder is{' '}
+            <code>%LOCALAPPDATA%\wid</code>.
+          </p>
+        )}
         {connection === 'offline' && (
           <p className="text-sm text-base-content/70">
             This page connects as soon as WID answers. If it takes more than a minute, restart the

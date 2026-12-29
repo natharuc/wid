@@ -50,6 +50,7 @@ test('the page says that WID is still checking the browser and keeps its content
   const checking = markup(ConnectionScreen, 'checking');
   assert.match(checking, /WID is still checking this browser.*This page tries again by itself\./s);
   assert.doesNotMatch(checking, /cannot open WID|not responding|Windows session/);
+  assert.match(checking, /logs\/backend\.jsonl.*gives the reason/s);
   assert.match(
     markup(ConnectionScreen, 'denied'),
     /This browser cannot open WID.*Windows session/s,

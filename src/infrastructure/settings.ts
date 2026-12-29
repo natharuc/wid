@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -52,12 +52,12 @@ const promptCheckSchema = settingsSchema.pick({
   codexContentProtection: true,
   claudeContentProtection: true,
 });
-export function defaultDataDir() {
-  return (
-    process.env.WID_DATA_DIR ??
-    join(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), 'wid')
-  );
-}
+const standardDataDir = () =>
+  join(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), 'wid');
+export const defaultDataDir = () => process.env.WID_DATA_DIR ?? standardDataDir();
+// WID turns on agents by itself only in this folder, not in one that the person chose.
+export const isStandardDataDir = (directory: string) =>
+  resolve(directory).toLowerCase() === resolve(standardDataDir()).toLowerCase();
 export async function readOptional(path: string) {
   try {
     return await readFile(path, 'utf8');

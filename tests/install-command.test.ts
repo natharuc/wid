@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { installWithNpm, runsFromNpx } from '../src/interface/install-command.js';
 import { VERSION } from '../src/version.js';
@@ -19,7 +19,7 @@ async function computer(
 ) {
   const folder = await mkdtemp(join(tmpdir(), 'wid-install-'));
   t.after(() => rm(folder, { recursive: true }));
-  const [calls, npm, global, data] = ['calls.txt', 'npm-cli.js', 'global', 'data'].map((name) =>
+  const [calls, npm, global, data] = ['calls.txt', 'npm-cli.js', 'global', 'wid'].map((name) =>
     join(folder, name),
   );
   const wid = join(global, 'wid-diary');
@@ -67,6 +67,24 @@ test('npx installs WID for the account and starts that copy', async (t) => {
   await installWithNpm(data, options);
   assert.deepEqual(await calls(), [question, installation, 'wid start --background']);
   assert.ok(printed().includes(`WID ${VERSION} runs at ${url}\n`));
+});
+
+test('npx promises to turn on agents only where WID does it', async (t) => {
+  const { data, options, printed } = await computer(t, {});
+  const { LOCALAPPDATA, WID_DATA_DIR } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ LOCALAPPDATA, WID_DATA_DIR }))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  // The person chose this folder.
+  process.env.WID_DATA_DIR = data;
+  await installWithNpm(data, options);
+  assert.doesNotMatch(printed(), /agents that it finds/);
+  delete process.env.WID_DATA_DIR;
+  process.env.LOCALAPPDATA = dirname(data);
+  await installWithNpm(data, options);
+  assert.match(printed(), /turns on the agents that it finds/);
 });
 
 test('npx updates an earlier version and starts it again', async (t) => {
