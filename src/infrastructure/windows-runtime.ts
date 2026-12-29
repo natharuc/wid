@@ -27,13 +27,15 @@ const windowsPackage = resolve(
 );
 const npmPackage =
   /[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+[\\/]dist[\\/]server[\\/]cli\.js$/;
-const temporaryPackage = /[\\/](?:_npx|dlx|bunx)\b/;
 
-// Agents start this program later. The sources are not an installation, and npx deletes its copy.
+// npx and similar commands delete their copy later.
+export const isTemporaryProgram = (cliPath: string) => /[\\/](?:_npx|dlx|bunx)\b/.test(cliPath);
+
+// Agents start this program later, so neither the sources nor a temporary copy is one.
 export const isInstalledProgram = (cliPath: string) =>
   usesWindowsService()
     ? resolve(cliPath).toLowerCase() === windowsPackage.toLowerCase()
-    : npmPackage.test(cliPath) && !temporaryPackage.test(cliPath);
+    : npmPackage.test(cliPath) && !isTemporaryProgram(cliPath);
 
 // The installer adds no command to PATH, so its terminal commands need the full paths.
 export const terminalCommand = (cliPath: string) =>

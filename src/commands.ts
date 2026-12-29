@@ -27,6 +27,7 @@ import {
 import { VERSION } from './version.js';
 import { aiCommand, networkCommand, securityReportCommand } from './interface/network-commands.js';
 import { securityCommand } from './interface/security-command.js';
+import { installWithNpm, runsFromNpx } from './interface/install-command.js';
 import {
   contentProtectionMode,
   promptProtectionAgent,
@@ -59,13 +60,16 @@ async function main() {
   });
   const directory = resolve(values['data-dir'] ?? defaultDataDir());
   if (values.version) return console.log(VERSION);
-  const [command = 'start', target] = positionals;
+  const [command = runsFromNpx(cliPath) ? 'install' : 'start', target] = positionals;
   const { settings, agents } = composition(directory);
   if (values.help || command === 'help')
     return console.log(
-      `wid — what I did?\n\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Show the agents on this computer\nwid agent <${agentIds.join('|')}> [--disable]\nwid disconnect           Turn off every agent before removing WID; keeps the journal\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid access               Print the local key for clients that use the HTTP address\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid network share|unshare --agent <id> [--consent]  Totals that an agent may read\nwid ai report|import     Request totals; import reads JSON from stdin with --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid security report      Alerts and coverage as JSON\nwid security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service. It sends none of your data.`,
+      `wid — what I did?\n\nnpx wid-diary@latest     Install or update WID with npm, and start it\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Show the agents on this computer\nwid agent <${agentIds.join('|')}> [--disable]\nwid disconnect           Turn off every agent before removing WID; keeps the journal\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid access               Print the local key for clients that use the HTTP address\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid network share|unshare --agent <id> [--consent]  Totals that an agent may read\nwid ai report|import     Request totals; import reads JSON from stdin with --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid security report      Alerts and coverage as JSON\nwid security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service. It sends none of your data.`,
     );
   switch (command) {
+    case 'install':
+      await installWithNpm(directory);
+      break;
     case 'setup':
       await settings.update((current) => current);
       console.table(await agents.list());

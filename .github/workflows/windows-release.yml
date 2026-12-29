@@ -81,9 +81,31 @@ jobs:
           path: artifacts/windows/wid-windows-x64.msi
           if-no-files-found: error
 
+  npm-package:
+    if: ${{ !inputs.npm_tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm pack
+      - name: Install the package, update the published version while an agent uses it, and remove it
+        run: node packaging/npm/test-install.mjs wid-diary-*.tgz ${{ runner.os == 'Windows' && '--autostart' || '' }}
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build]
+    needs: [test, build, npm-package]
     runs-on: windows-2025
     timeout-minutes: 30
     environment: windows-release
