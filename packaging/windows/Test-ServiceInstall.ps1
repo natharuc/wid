@@ -96,7 +96,10 @@ function Read-Files([string] $folder) {
 }
 
 # The agents go on while WID is updated. None of their calls may fail, and nothing may get lost.
-function Test-Update([string] $file, [string] $from) {
+# They cannot start WID while node.exe is replaced, so only another version of Node.js does that.
+function Test-Update([string] $file, [string] $from, [bool] $replacesNode) {
+    $node = Join-Path $installation 'runtime\node.exe'
+    $earlierNode = fsutil.exe file queryFileID $node
     $script:session = Open-AgentSession
     $before = Read-AgentSession $session
     Update-Wid $file
@@ -110,6 +113,8 @@ function Test-Update([string] $file, [string] $from) {
     if ($report.failures) { throw 'The update made calls of the agents fail.' }
     # Many agents end a call that takes a minute, and many computers are slower than this one.
     if ($report.longestMs.wait -gt 20000) { throw 'The update made the agents wait too long.' }
+    $replacedNode = (fsutil.exe file queryFileID $node) -ne $earlierNode
+    if ($replacedNode -ne $replacesNode) { throw "The update replaced node.exe: $replacedNode. Expected: $replacesNode." }
 
     $changes = @(Compare-Object (Read-Files $payload) (Read-Files $installation))
     if ($changes) { throw "The update did not install the files of the package: $(($changes | Select-Object -First 5).InputObject -join ', ')" }
@@ -160,9 +165,12 @@ try {
     }
     Write-Output 'Verified installation of the WID Windows service and its restart policy.'
 
-    Test-Update $package 'the published version'
+    $nodeVersions = foreach ($folder in @($installation, $payload)) {
+        [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $folder 'runtime\node.exe')).FileVersion
+    }
+    Test-Update $package 'the published version' ($nodeVersions[0] -ne $nodeVersions[1])
     New-NextPackage $next
-    Test-Update $next 'this build'
+    Test-Update $next 'this build' $true
     Write-Output 'Verified that agents use WID without a failure while it is updated.'
 } finally {
     if ($session -and !$session.HasExited) { $session.Kill($true) }

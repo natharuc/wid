@@ -1,6 +1,6 @@
 // Uses WID for Test-ServiceInstall.ps1 like a person with several agents: one conversation records
 // without a pause, and another one opens every second. A line on the standard input ends it. Then
-// it prints what failed, how long WID made the agents wait, and how often node.exe was busy.
+// it prints what failed, how long WID made the agents wait, and how often node.exe did not start.
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -23,9 +23,11 @@ async function open() {
   const transport = new StdioClientTransport({ command, args, stderr: 'pipe' });
   let errors = '';
   transport.stderr.on('data', (chunk) => (errors += chunk));
+  let startError;
+  transport.onerror = (error) => (startError ??= error);
   await client.connect(transport, { timeout: startLimitMs }).catch(async (error) => {
     await client.close();
-    throw new Error(`${error.message} ${errors.trim()}`, { cause: error });
+    throw new Error(`${error.message} ${errors.trim()}`, { cause: startError ?? error });
   });
   const call = async (name, input = {}) => {
     const result = await client.callTool({ name, arguments: input });
@@ -68,7 +70,7 @@ const { task } = await call('wid_create_task', {
 });
 let records = 1;
 let conversations = 0;
-let busy = 0;
+let retries = 0;
 let updating = true;
 console.log(JSON.stringify({ processId }));
 void once(process.stdin, 'data').then(() => (updating = false));
@@ -90,15 +92,16 @@ async function record() {
   }
 }
 
-// Windows cannot start node.exe in the moment in which an update writes it. Only a package with
-// another version of it does that.
-async function openWhenWritten(started) {
+// Windows cannot start node.exe in the moment in which an update replaces it: the earlier file is
+// gone, and then the new one is busy. Only a package with another version of it does that.
+async function openWhenReplaced(started) {
   for (;;) {
     try {
       return await open();
     } catch (error) {
-      if (error.cause.code !== 'EBUSY' || performance.now() - started > startLimitMs) throw error;
-      busy++;
+      const replaced = ['ENOENT', 'EBUSY'].includes(error.cause.code);
+      if (!replaced || performance.now() - started > startLimitMs) throw error;
+      retries++;
       await delay(100);
     }
   }
@@ -107,7 +110,7 @@ async function openWhenWritten(started) {
 async function converse() {
   const started = performance.now();
   try {
-    const conversation = await openWhenWritten(started);
+    const conversation = await openWhenReplaced(started);
     measure('start', started);
     await conversation.client.listTools();
     await conversation.call('wid_list_contexts');
@@ -150,5 +153,5 @@ const later = await open();
 const after = await inputs(later.client);
 for (const [name, input] of before) failures.push(...refused(input, after.get(name), name));
 await later.client.close();
-console.log(JSON.stringify({ processId, records, conversations, busy, longestMs, failures }));
+console.log(JSON.stringify({ processId, records, conversations, retries, longestMs, failures }));
 process.exit();
