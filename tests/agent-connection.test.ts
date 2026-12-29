@@ -6,6 +6,7 @@ import {
   link,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   rm,
@@ -494,14 +495,17 @@ test(
   () =>
     temporaryHome(async ({ write, read }) => {
       const [source, target] = [await write('new', 'WID'), await write('settings', 'before')];
+      // WID cannot replace a read-only file. The agent opened it earlier, so it can still save.
+      const agent = await open(target, 'r+');
       await chmod(target, 0o444);
       const check = async () => {
         if ((await read('settings')) !== 'before') throw new Error('changed');
       };
       const replaced = assert.rejects(replaceFile(source, target, check), /changed/);
       await delay(10);
+      await agent.writeFile('saved by the agent');
+      await agent.close();
       await chmod(target, 0o666);
-      await writeFile(target, 'saved by the agent');
       await replaced;
       assert.equal(await read('settings'), 'saved by the agent');
     }),
