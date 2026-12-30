@@ -175,14 +175,14 @@ if ($null -eq $task) {
   Register-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Description $config.description -Force -ErrorAction Stop | Out-Null
 }`;
     case 'repair':
-      return `if ($null -eq $task) { throw 'WID autostart is not installed. Run wid autostart install first.' }
+      return `if ($null -eq $task) { throw 'WID autostart is not installed. Run widpad autostart install first.' }
 if (!(Test-RecoverySchedule $task)) {
   $recoveryTrigger = ${recoveryTrigger}
   $triggers = @($task.Triggers) + $recoveryTrigger
   Set-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -Trigger $triggers -ErrorAction Stop | Out-Null
 }`;
     case 'start':
-      return `if ($null -eq $task) { throw 'WID autostart is not installed. Run wid autostart install first.' }
+      return `if ($null -eq $task) { throw 'WID autostart is not installed. Run widpad autostart install first.' }
 if ([string]$task.State -ne 'Running') { Start-ScheduledTask -TaskName $config.taskName -TaskPath '\\' -ErrorAction Stop }`;
     case 'stop':
       return `if ($null -ne $task -and [string]$task.State -in @('Running', 'Queued')) {

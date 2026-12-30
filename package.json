@@ -1,5 +1,5 @@
 {
-  "name": "wid-diary",
+  "name": "widpad",
   "version": "0.15.0",
   "description": "A journal of your work with AI agents and the AI use of your whole computer, in one place. MCP server and local dashboard.",
   "keywords": [
@@ -18,7 +18,7 @@
   ],
   "type": "module",
   "bin": {
-    "wid": "bin/wid.mjs"
+    "widpad": "bin/wid.mjs"
   },
   "files": [
     "bin",

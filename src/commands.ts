@@ -20,6 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runStdio } from './interface/stdio.js';
 import {
   autostartCommand,
+  openDashboard,
   runtimeStatus,
   startRuntime,
   stopRuntime,
@@ -42,6 +43,34 @@ import {
 } from './infrastructure/prompt-protection-config.js';
 import { usesWindowsService } from './infrastructure/windows-runtime.js';
 
+const help = `WID — what I did?
+
+widpad                       Open the dashboard; starts WID when it is not running
+npx widpad@latest            Install or update WID with npm, start it and open the dashboard
+widpad start [--background]  Local dashboard and MCP; resumes a stopped service
+widpad autostart install|status|repair|remove  Windows user startup and supervision
+widpad supervise             Run the background supervisor in the foreground
+widpad setup                 Show the agents on this computer
+widpad agent <${agentIds.join('|')}> [--disable]
+widpad disconnect            Turn off every agent before removing WID; keeps the journal
+widpad hook-install claude [--disable]  Optional SessionStart reminder
+widpad mcp --agent <id>      MCP stdio; recovers the local server if needed
+widpad report [YYYY-MM]      Recorded human time and coverage
+widpad access                Print the local key for clients that use the HTTP address
+widpad network access|status|enable|pause|resume|disable|report|purge
+widpad network enable --application <name> [--retention-days 1-7] --consent
+widpad network share|unshare --agent <id> [--consent]  Totals that an agent may read
+widpad ai report|import      Request totals; import reads JSON from stdin with --consent
+widpad security check        Check explicitly selected UTF-8 text piped into stdin
+widpad security report       Alerts and coverage as JSON
+widpad security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent
+widpad status                Address, state, data folder and logs
+widpad stop                  Pause automatic recovery and stop the local server
+
+--data-dir <path>            Persistent data directory
+WID_DATABASE_URL             Optional external PostgreSQL database
+Local service. It sends none of your data.`;
+
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -60,21 +89,21 @@ async function main() {
   });
   const directory = resolve(values['data-dir'] ?? defaultDataDir());
   if (values.version) return console.log(VERSION);
-  const [command = runsFromNpx(cliPath) ? 'install' : 'start', target] = positionals;
+  const [command = runsFromNpx(cliPath) ? 'install' : 'open', target] = positionals;
   const { settings, agents } = composition(directory);
-  if (values.help || command === 'help')
-    return console.log(
-      `wid — what I did?\n\nnpx wid-diary@latest     Install or update WID with npm, and start it\nwid start [--background]   Local dashboard and MCP; resumes a stopped service\nwid autostart install|status|repair|remove  Windows user startup and supervision\nwid supervise            Run the background supervisor in the foreground\nwid setup                Show the agents on this computer\nwid agent <${agentIds.join('|')}> [--disable]\nwid disconnect           Turn off every agent before removing WID; keeps the journal\nwid hook-install claude [--disable]  Optional SessionStart reminder\nwid mcp --agent <id>      MCP stdio; recovers the local server if needed\nwid report [YYYY-MM]     Recorded human time and coverage\nwid access               Print the local key for clients that use the HTTP address\nwid network access|status|enable|pause|resume|disable|report|purge\nwid network enable --application <name> [--retention-days 1-7] --consent\nwid network share|unshare --agent <id> [--consent]  Totals that an agent may read\nwid ai report|import     Request totals; import reads JSON from stdin with --consent\nwid security check       Check explicitly selected UTF-8 text piped into stdin\nwid security report      Alerts and coverage as JSON\nwid security <codex|claude> <off|alert|block-critical>  Check prompts before they are sent\nwid status\nwid stop                 Pause automatic recovery and stop the local server\n\n--data-dir <path>         Persistent data directory\nWID_DATABASE_URL         Optional external PostgreSQL database\nLocal service. It sends none of your data.`,
-    );
+  if (values.help || command === 'help') return console.log(help);
   switch (command) {
     case 'install':
       await installWithNpm(directory);
+      break;
+    case 'open':
+      await openDashboard(directory);
       break;
     case 'setup':
       await settings.update((current) => current);
       console.table(await agents.list());
       console.log(
-        'WID turns on each agent that it finds, once. Use wid agent <id> [--disable] or the dashboard to change one.',
+        'WID turns on each agent that it finds, once. Use widpad agent <id> [--disable] or the dashboard to change one.',
       );
       break;
     case 'start':
@@ -228,7 +257,7 @@ async function main() {
       await stopRuntime(directory);
       break;
     default:
-      throw new Error('Unknown command. Use wid --help.');
+      throw new Error('Unknown command. Use widpad --help.');
   }
 }
 main().catch((error) => {

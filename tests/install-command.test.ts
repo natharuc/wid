@@ -10,7 +10,7 @@ import { installWithNpm, runsFromNpx } from '../src/interface/install-command.js
 import { VERSION } from '../src/version.js';
 
 const question = 'npm root --global';
-const installation = `npm install --global --no-audit --no-fund wid-diary@${VERSION}`;
+const installation = `npm install --global --no-audit --no-fund widpad@${VERSION}`;
 
 // Stand-ins for npm and for the program that it installs. Both write down how they were called.
 async function computer(
@@ -22,7 +22,7 @@ async function computer(
   const [calls, npm, global, data] = ['calls.txt', 'npm-cli.js', 'global', 'wid'].map((name) =>
     join(folder, name),
   );
-  const wid = join(global, 'wid-diary');
+  const wid = join(global, 'widpad');
   const note = (name: string) =>
     `require('node:fs').appendFileSync(${JSON.stringify(calls)}, '${name} ' + process.argv.slice(2).join(' ') + '\\n');`;
   const addWid = async (version: string) => {
@@ -48,6 +48,12 @@ else process.exit(${exitCode});`,
   await mkdir(data);
   await writeFile(join(data, 'settings.json'), JSON.stringify({ port }));
 
+  // A test at a terminal must not open the browser of the person.
+  const { isTTY } = process.stdout;
+  process.stdout.isTTY = false;
+  t.after(() => {
+    process.stdout.isTTY = isTTY;
+  });
   const print = t.mock.method(console, 'log', () => {});
   return {
     data,
@@ -67,6 +73,8 @@ test('npx installs WID for the account and starts that copy', async (t) => {
   await installWithNpm(data, options);
   assert.deepEqual(await calls(), [question, installation, 'wid start --background']);
   assert.ok(printed().includes(`WID ${VERSION} runs at ${url}\n`));
+  // Without this folder, the command would open another WID.
+  assert.ok(printed().includes(`run: widpad --data-dir "${data}"\n`));
 });
 
 test('npx promises to turn on agents only where WID does it', async (t) => {
@@ -81,6 +89,7 @@ test('npx promises to turn on agents only where WID does it', async (t) => {
   process.env.WID_DATA_DIR = data;
   await installWithNpm(data, options);
   assert.doesNotMatch(printed(), /agents that it finds/);
+  assert.match(printed(), /To open the dashboard again.* run: widpad$/m);
   delete process.env.WID_DATA_DIR;
   process.env.LOCALAPPDATA = dirname(data);
   await installWithNpm(data, options);
@@ -119,7 +128,7 @@ test('another package manager gets the two commands', async (t) => {
   for (const npm of ['', join('pnpm', 'bin', 'pnpm.cjs')])
     await assert.rejects(
       installWithNpm(data, { ...options, npm }),
-      /npm install -g wid-diary, and then wid start --background/,
+      /npm install -g widpad, and then widpad\./,
     );
   assert.deepEqual(await calls(), []);
 });
@@ -137,9 +146,9 @@ test(
 
 test('only npx installs WID by default', () => {
   const program = (...folder: string[]) => join(tmpdir(), ...folder, 'dist', 'server', 'cli.js');
-  const installed = program('project', 'node_modules', 'wid-diary');
+  const installed = program('project', 'node_modules', 'widpad');
   const npx = { npm_command: 'exec' };
-  assert.ok(runsFromNpx(program('npm-cache', '_npx', 'a1b2', 'node_modules', 'wid-diary'), npx));
+  assert.ok(runsFromNpx(program('npm-cache', '_npx', 'a1b2', 'node_modules', 'widpad'), npx));
   assert.ok(runsFromNpx(installed, npx));
   assert.ok(!runsFromNpx(installed, {}));
   // The sources of WID.

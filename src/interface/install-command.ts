@@ -3,14 +3,15 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { isStandardDataDir } from '../infrastructure/settings.js';
+import { openInBrowser } from '../infrastructure/browser.js';
+import { defaultDataDir, isStandardDataDir } from '../infrastructure/settings.js';
 import { isInstalledProgram, isTemporaryProgram } from '../infrastructure/windows-runtime.js';
 import { serviceUrl } from '../runtime.js';
 import { VERSION } from '../version.js';
 
-const name = 'wid-diary';
+const name = 'widpad';
 const execute = promisify(execFile);
 
 // npx runs a copy that npm deletes later, or one that it finds in the folder of the person or
@@ -26,7 +27,7 @@ export interface InstallOptions {
 }
 
 // Agents start WID later, so they need a copy that stays. This installs the version that runs here
-// for the account, or updates the installed one, and starts it.
+// for the account, or updates the installed one, starts it and opens the dashboard.
 export async function installWithNpm(
   directory: string,
   {
@@ -40,12 +41,14 @@ export async function installWithNpm(
 ) {
   const windows = process.platform === 'win32';
   const url = await serviceUrl(directory);
-  if (windows && existsSync(windowsService))
-    return console.log(
+  if (windows && existsSync(windowsService)) {
+    console.log(
       `WID is already on this computer, at ${url}. Its Windows installer keeps it running and up to date.`,
     );
+    return openInBrowser(url);
+  }
   if (!npm || basename(npm) !== 'npm-cli.js')
-    throw new Error(`Run npm install -g ${name}, and then wid start --background.`);
+    throw new Error(`Run npm install -g ${name}, and then ${name}.`);
 
   const options = { cwd: homedir(), windowsHide: true };
   const root = await execute(process.execPath, [npm, 'root', '--global'], options);
@@ -92,9 +95,12 @@ export async function installWithNpm(
     console.log(
       'It turns on the agents that it finds on this computer. Open a new conversation in them to use it.',
     );
+  // npm shows no message of a package, so this is where the person learns the command.
+  const folder = directory === resolve(defaultDataDir()) ? '' : ` --data-dir "${directory}"`;
   console.log(
-    windows
-      ? 'After a restart of the computer, the first agent starts WID again. To start it when you sign in, run: wid autostart install'
-      : 'After a restart of the computer, the first agent starts WID again. To start it yourself, run: wid start --background',
+    `To open the dashboard again, also after a restart of the computer, run: ${name}${folder}`,
   );
+  if (windows)
+    console.log(`To start WID when you sign in, run: ${name} autostart install${folder}`);
+  openInBrowser(url);
 }

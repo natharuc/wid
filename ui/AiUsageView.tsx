@@ -95,7 +95,7 @@ function AiMetricsRetention({ refresh }: { refresh: () => void }) {
         </p>
         <p className="text-sm text-base-content/70">
           Import authorized request, token or cost records with{' '}
-          <code className="font-mono text-base-content">wid ai import --consent</code>.
+          <code className="font-mono text-base-content">widpad ai import --consent</code>.
         </p>
         {update.error && (
           <p className={`alert text-sm ${alertTone.danger}`} role="alert">

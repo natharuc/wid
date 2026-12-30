@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { openInBrowser } from '../infrastructure/browser.js';
 import { WindowsAutostart } from '../infrastructure/windows-autostart.js';
 import { usesWindowsService } from '../infrastructure/windows-runtime.js';
 import { runtimeLeaseOwner } from '../infrastructure/runtime-lease.js';
@@ -100,6 +101,14 @@ export async function startRuntime(directory: string, background: boolean) {
   else await runServer(directory);
 }
 
+// What a person types to see WID, also after a stop or a restart of the computer.
+export async function openDashboard(directory: string) {
+  await setDesiredState(directory, 'running');
+  const url = await ensureServer(directory);
+  console.log(`WID runs at ${url}`);
+  openInBrowser(url);
+}
+
 export async function stopRuntime(directory: string) {
   await setDesiredState(directory, 'stopped');
   console.log((await stopServer(directory)) ? 'WID stopped.' : 'WID is already stopped.');
@@ -137,7 +146,7 @@ export async function autostartCommand(directory: string, command?: string) {
     return;
   }
   if (command !== 'install')
-    throw new Error('Use wid autostart install, status, repair or remove.');
+    throw new Error('Use widpad autostart install, status, repair or remove.');
   if (process.env.WID_DATABASE_URL)
     throw new Error(
       'Autostart does not persist database credentials. Remove the process-only WID_DATABASE_URL setting before installing embedded-database autostart.',

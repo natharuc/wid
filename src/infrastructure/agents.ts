@@ -351,7 +351,7 @@ export class AgentManager {
   private legacyWindowsEntry(args: unknown[], agent: AgentId) {
     const { APPDATA: applicationData } = process.env;
     if (!applicationData || !this.widArguments(args, agent)) return false;
-    return ['@natharuc/wid', 'wid-diary'].some((name) =>
+    return ['@natharuc/wid', 'widpad'].some((name) =>
       samePath(
         args[0],
         join(applicationData, 'npm', 'node_modules', name, 'dist', 'server', 'cli.js'),

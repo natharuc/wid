@@ -22,7 +22,7 @@ const [packageFile, autostart] = process.argv.slice(2);
 const work = await mkdtemp(join(tmpdir(), 'wid João '));
 const [home, prefix, project] = ['home', 'npm', 'project'].map((name) => join(work, name));
 const data = join(home, ...(windows ? ['AppData', 'Local'] : ['.local', 'share']), 'wid');
-const program = join(prefix, ...(windows ? [] : ['lib']), 'node_modules', 'wid-diary');
+const program = join(prefix, ...(windows ? [] : ['lib']), 'node_modules', 'widpad');
 
 const versions = new Map();
 // Adds a package file to the registry, as its latest version.
@@ -31,23 +31,25 @@ async function offer(file, version) {
   await copyFile(file, join(cwd, 'wid.tgz'));
   execFileSync('tar', ['-xzf', 'wid.tgz'], { cwd });
   const manifest = JSON.parse(await readFile(join(cwd, 'package', 'package.json'), 'utf8'));
-  if (version) {
-    manifest.version = version;
+  if (version || manifest.name !== 'widpad') {
+    manifest.name = 'widpad';
+    manifest.version = version ?? manifest.version;
     await writeFile(join(cwd, 'package', 'package.json'), JSON.stringify(manifest));
+  }
+  if (version)
     await writeFile(
       join(cwd, 'package', 'dist', 'server', 'version.js'),
       `export const VERSION = '${version}';\n`,
     );
-    execFileSync('tar', ['-czf', 'wid.tgz', 'package'], { cwd });
-  }
+  execFileSync('tar', ['-czf', 'wid.tgz', 'package'], { cwd });
   versions.set(manifest.version, { manifest, content: await readFile(join(cwd, 'wid.tgz')) });
   return manifest.version;
 }
 const registry = createServer((request, response) => {
   const path = decodeURIComponent(request.url.split('?')[0]);
-  const file = /^\/wid-diary\/-\/wid-diary-(.+)\.tgz$/.exec(path);
+  const file = /^\/widpad\/-\/widpad-(.+)\.tgz$/.exec(path);
   if (file) return void response.end(versions.get(file[1]).content);
-  if (path !== '/wid-diary')
+  if (path !== '/widpad')
     return void response
       .writeHead(302, { location: `https://registry.npmjs.org${request.url}` })
       .end();
@@ -56,7 +58,7 @@ const registry = createServer((request, response) => {
     {
       ...manifest,
       dist: {
-        tarball: `http://${request.headers.host}/wid-diary/-/wid-diary-${version}.tgz`,
+        tarball: `http://${request.headers.host}/widpad/-/widpad-${version}.tgz`,
         integrity: `sha512-${createHash('sha512').update(content).digest('base64')}`,
       },
     },
@@ -64,7 +66,7 @@ const registry = createServer((request, response) => {
   response.setHeader('content-type', 'application/json');
   response.end(
     JSON.stringify({
-      name: 'wid-diary',
+      name: 'widpad',
       'dist-tags': { latest: described.at(-1)[0] },
       versions: Object.fromEntries(described),
     }),
@@ -151,9 +153,9 @@ async function openSession() {
   return { call, close: () => client.close() };
 }
 async function remove() {
-  await type('wid stop');
-  await type('wid disconnect');
-  await type('npm uninstall -g wid-diary');
+  await type('widpad stop');
+  await type('widpad disconnect');
+  await type('npm uninstall -g widpad');
   assert.equal(await codexFile(), files['.codex/config.toml']);
   assert.ok(!existsSync(program));
 }
@@ -171,6 +173,7 @@ try {
     await mkdir(dirname(join(home, path)), { recursive: true });
     await writeFile(join(home, path), content);
   }
+  // Until 0.15, the package had another name.
   const published = await (await fetch('https://registry.npmjs.org/wid-diary/latest')).json();
   const publishedFile = join(work, 'published.tgz');
   const download = await fetch(published.dist.tarball);
@@ -178,11 +181,12 @@ try {
   const version = await offer(packageFile);
 
   await test('npx installs WID, starts it and shows the address', async () => {
-    const output = await type('npx --yes wid-diary@latest');
+    const output = await type('npx --yes widpad@latest');
     console.log(output.replace(/^/gm, '      '));
     assert.ok(output.includes(`WID ${version} runs at ${url}`));
+    assert.match(output, /^To open the dashboard again.* run: widpad$/m);
     assert.equal(await health(), version);
-    assert.equal(await type('wid --version'), version);
+    assert.equal(await type('widpad --version'), version);
   });
   await test('the dashboard opens in a browser of this user', async () => {
     assert.match(await (await fetch(url)).text(), /id="root"/);
@@ -202,13 +206,29 @@ try {
   });
   await test('the same command only shows the address when WID runs', async () => {
     // Without a version, npx runs the installed copy.
-    for (const command of ['npx --yes wid-diary@latest', 'npx --yes wid-diary']) {
+    for (const command of ['npx --yes widpad@latest', 'npx --yes widpad']) {
       const output = await type(command);
       assert.ok(output.includes(`runs at ${url}`) && !output.includes('Installing'), output);
     }
   });
+  await test('widpad shows the address, and starts WID when it is stopped', async () => {
+    assert.equal(await type('widpad'), `WID runs at ${url}`);
+    await type('widpad stop');
+    assert.equal(await health(), 'no answer');
+    assert.equal(await type('widpad'), `WID runs at ${url}`);
+    assert.equal(await health(), version);
+  });
+  if (!windows)
+    await test('at a terminal, npx and widpad open the dashboard', async () => {
+      const mac = process.platform === 'darwin';
+      const opener = join(prefix, 'bin', mac ? 'open' : 'xdg-open');
+      await writeFile(opener, '#!/bin/sh\necho "$1" >> "$HOME/opened"\n', { mode: 0o755 });
+      for (const command of ['npx --yes widpad@latest', 'widpad'])
+        await type(mac ? `script -q /dev/null ${command}` : `script -qec "${command}" /dev/null`);
+      assert.equal(await readFile(join(home, 'opened'), 'utf8'), `${url}\n${url}\n`);
+    });
   await test('an agent starts WID after a restart of the computer', async () => {
-    await type('wid service-stop');
+    await type('widpad service-stop');
     assert.equal(await health(), 'no answer');
     const { call, close } = await openSession();
     await call('wid_list_contexts', {});
@@ -220,8 +240,8 @@ try {
   await offer(publishedFile);
   // Before 0.15, WID did not start on a computer with many PowerShell modules, as those of GitHub.
   if (published.version.startsWith('0.14.')) env.PSModulePath = '';
-  await type(`npm install -g wid-diary@${published.version}`);
-  await type('wid start --background');
+  await type(`npm install -g widpad@${published.version}`);
+  await type(`node "${join(program, 'bin', 'wid.mjs')}" start --background`);
   assert.equal(await health(), published.version);
   await agentsUseWid();
   const next = await offer(packageFile, '99.0.0');
@@ -234,7 +254,7 @@ try {
     });
     delete env.PSModulePath;
     let updating = true;
-    const update = type('npx --yes wid-diary@latest').finally(() => (updating = false));
+    const update = type('npx --yes widpad@latest').finally(() => (updating = false));
     let records = 1;
     let longest = 0;
     do {
@@ -259,12 +279,12 @@ try {
 
   await test('npm install only downloads WID, and npx starts it from that folder', async () => {
     await writeFile(join(project, 'package.json'), '{ "name": "my-project", "private": true }');
-    await type('npm install wid-diary', project);
+    await type('npm install widpad', project);
     assert.equal(await health(), 'no answer');
-    await type('npx wid-diary', project);
+    await type('npx widpad', project);
     // WID does not depend on that folder, and Windows lets the person delete it.
     await rm(project, { recursive: true });
-    assert.equal(await type('wid --version'), next);
+    assert.equal(await type('widpad --version'), next);
     assert.equal(await health(), next);
   });
 
@@ -275,13 +295,13 @@ try {
       await mkdir(folder);
       await writeFile(join(folder, 'settings.json'), JSON.stringify({ port }));
       const option = `--data-dir "${folder}"`;
-      await type(`wid autostart install ${option}`);
+      await type(`widpad autostart install ${option}`);
       try {
         const later = await offer(packageFile, '99.1.0');
-        await type(`npx --yes wid-diary@latest ${option}`);
+        await type(`npx --yes widpad@latest ${option}`);
         assert.equal(await health(`http://127.0.0.1:${port}`), later);
       } finally {
-        await type(`wid autostart remove ${option}`);
+        await type(`widpad autostart remove ${option}`);
       }
     });
 } finally {

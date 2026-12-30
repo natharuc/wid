@@ -782,13 +782,13 @@ test('the removal also works without the settings of WID and with both OpenCode 
 test('only an installed program is connected by itself', () => {
   const root = process.platform === 'win32' ? 'C:\\Users\\one' : '/home/one';
   const program = (...path: string[]) => join(root, ...path, 'dist', 'server', 'cli.js');
-  assert.ok(isInstalledProgram(program('npm', 'node_modules', 'wid-diary')));
+  assert.ok(isInstalledProgram(program('npm', 'node_modules', 'widpad')));
   assert.ok(isInstalledProgram(program('npm', 'node_modules', '@natharuc', 'wid')));
   for (const path of [
     program('wid'),
-    program('node_modules', 'wid-diary', 'nested', 'copy'),
-    program('npm-cache', '_npx', 'a1b2', 'node_modules', 'wid-diary'),
-    program('.cache', 'pnpm', 'dlx-12', 'node_modules', 'wid-diary'),
+    program('node_modules', 'widpad', 'nested', 'copy'),
+    program('npm-cache', '_npx', 'a1b2', 'node_modules', 'widpad'),
+    program('.cache', 'pnpm', 'dlx-12', 'node_modules', 'widpad'),
     join(root, 'wid', 'node_modules', '.wid-stdio-test-1', 'cli.js'),
     join(root, 'wid', 'src', 'cli.js'),
   ])

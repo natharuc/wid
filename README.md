@@ -18,14 +18,14 @@ WID with sample data.
 
 ### Windows
 
-Download [wid-windows-x64.msi](https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi). It installs WID and a Windows service that runs it while you are signed in, starts it again after a failure and installs new signed versions.
+Download [wid-windows-x64.msi](https://github.com/natharuc/wid/releases/latest/download/wid-windows-x64.msi). It installs WID and a Windows service that runs it while you are signed in, starts it again after a failure and installs new signed versions. **WID** in the Start menu opens the dashboard.
 
 The installer is signed with WID's own certificate, which Windows does not know. Before the first installation, [check the signature and add the certificate](packaging/windows/README.md#first-installation). Automatic updates need the certificate too. Agent conversations that are open during an update keep WID. Only an update from 0.13 or an earlier version ends WID in them, so open new ones after it.
 
-The installer does not add a `wid` command. To use the commands on this page, define it first in PowerShell:
+The installer does not add a `widpad` command. To use the commands on this page, define it first in PowerShell:
 
 ```powershell
-function wid { & "$env:ProgramFiles\WID\runtime\node.exe" "$env:ProgramFiles\WID\app\dist\server\cli.js" @args }
+function widpad { & "$env:ProgramFiles\WID\runtime\node.exe" "$env:ProgramFiles\WID\app\dist\server\cli.js" @args }
 ```
 
 ### npm
@@ -33,25 +33,27 @@ function wid { & "$env:ProgramFiles\WID\runtime\node.exe" "$env:ProgramFiles\WID
 On Windows, macOS or Linux with Node.js 22.13 or later:
 
 ```sh
-npx wid-diary@latest
+npx widpad@latest
 ```
 
-npx asks whether it can download the package. Then the command installs WID for your account, starts it and shows its address. Run it again to update WID. If the Windows installer already added WID, the command changes nothing.
+npx asks whether it can download the package. Then the command installs [widpad](https://www.npmjs.com/package/widpad) for your account, starts WID and opens the dashboard. Run it again to update WID. If the Windows installer already added WID, it only opens the dashboard.
 
-The package is [wid-diary](https://www.npmjs.com/package/wid-diary), and the installation adds the command `wid`. `npm install wid-diary` alone only downloads the package. If you installed an earlier version from GitHub, remove it first with `npm uninstall -g @natharuc/wid`.
+To open the dashboard later, run `widpad`. It also starts WID when it is not running.
 
-On Windows, npx does not find `wid` when PATH is too long for `cmd.exe`. Install and start WID in two steps then:
+`npm install widpad` alone only downloads the package, and npm shows no message of it. Run `npx widpad` after it. If you installed an earlier version from GitHub, remove it first with `npm uninstall -g @natharuc/wid`.
+
+On Windows, npx does not find `widpad` when PATH is too long for `cmd.exe`. Install and open WID in two steps then:
 
 ```sh
-npm install -g wid-diary
-wid start --background
+npm install -g widpad
+widpad
 ```
 
 ### Connect your agents
 
 There is nothing to set up. WID looks for Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI and OpenCode when it starts and once a minute after that, and turns on each one that it finds. Open a new session of the agent, because agents read their configuration when a session opens. From then on, the agents create the tasks and record what was done. To correct a record, ask an agent.
 
-Open **http://127.0.0.1:4318** to read the journal. To turn an agent off, use the **Agents** page or `wid agent claude --disable`. It stays off until you turn it on again. WID changes [only its own entries](#agent-configuration) in the configuration of an agent. With a [data folder of your own](#data-and-privacy), turn the agents on yourself.
+Open **http://127.0.0.1:4318** to read the journal. To turn an agent off, use the **Agents** page or `widpad agent claude --disable`. It stays off until you turn it on again. WID changes [only its own entries](#agent-configuration) in the configuration of an agent. With a [data folder of your own](#data-and-privacy), turn the agents on yourself.
 
 ## Dashboard
 
@@ -96,17 +98,17 @@ WID finds values by their format and does not test whether they work. A finding 
 On Windows, WID can check the text of a prompt before Codex or Claude Code sends it:
 
 ```sh
-wid security claude alert
-wid security codex block-critical
+widpad security claude alert
+widpad security codex block-critical
 ```
 
 `alert` warns about possible sensitive content. `block-critical` also blocks prompts with credentials or private keys. `off` stops the check, and turning off the agent removes it. Open a new session afterwards. Codex asks you to review the hook before it runs.
 
-The check covers only the text of the prompt, up to 64 KiB. Attachments, files that the agent reads, chats in the browser and cloud sessions are outside it. The Security page shows when the last prompt was checked. On any system, `wid security check` checks UTF-8 text from stdin.
+The check covers only the text of the prompt, up to 64 KiB. Attachments, files that the agent reads, chats in the browser and cloud sessions are outside it. The Security page shows when the last prompt was checked. On any system, `widpad security check` checks UTF-8 text from stdin.
 
 ### Network
 
-On Windows, WID samples the connections of recognized agents once a minute and counts the requests that Codex and Gemini CLI report. **This starts by itself.** To count requests, WID adds a local metrics setting to the configuration of these two agents when they have none. It keeps addresses and counts, never the content. Pause it or turn it off in **Security → Network → Network settings**, or with `wid network pause` and `wid network disable`. [Scope, storage and coverage](docs/network-snapshots.md).
+On Windows, WID samples the connections of recognized agents once a minute and counts the requests that Codex and Gemini CLI report. **This starts by itself.** To count requests, WID adds a local metrics setting to the configuration of these two agents when they have none. It keeps addresses and counts, never the content. Pause it or turn it off in **Security → Network → Network settings**, or with `widpad network pause` and `widpad network disable`. [Scope, storage and coverage](docs/network-snapshots.md).
 
 ## Time
 
@@ -124,7 +126,7 @@ The human time of a task on a day is the greater of measured and estimated time.
 WID has no timer. The length of a chat, pauses, tool runtime and the number of messages never become human time. Without evidence the time stays unknown, and a day without records is unknown, not free. The report of a month states the total, its measured and estimated parts, the days without time and the days above 24 hours:
 
 ```sh
-wid report 2026-11
+widpad report 2026-11
 ```
 
 ## Contexts
@@ -148,7 +150,7 @@ The selector in the header filters the work pages, the search and the export. AI
 | `wid_report_usage`                                                   | Read the AI usage of the last days and the number of conversations without a record. Only while WID reads the conversation files. |
 | `wid_list_contexts`                                                  | List the contexts in use.                                                                                                         |
 | `wid_check_local_prompt`                                             | Check a prompt before it is sent. The hooks of the Windows service call it.                                                       |
-| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, recognized AI programs and notices. Only after `wid network share --agent <id> --consent`.            |
+| `wid_network_summary`, `wid_ai_usage_report`, `wid_security_summary` | Read totals of connections, recognized AI programs and notices. Only after `widpad network share --agent <id> --consent`.         |
 
 WID sends its rules to each agent, but the agent has to follow them. Work that no agent recorded is not in the journal.
 
@@ -262,9 +264,9 @@ Agents on the same task can write to each other. Tell each of them the number of
 | [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)                                                                                 | `~/.gemini/settings.json`                                       | From MCP                                                           |
 | [OpenCode](https://opencode.ai/docs/mcp-servers/) 1 and 2                                                                                  | `~/.config/opencode/opencode.json`, or `.jsonc` when it exists  | The file `wid.md` there, listed in `instructions`                  |
 
-An agent counts as installed when WID finds its program or files that only the agent writes. An empty configuration folder is not enough. `wid setup` shows what WID found.
+An agent counts as installed when WID finds its program or files that only the agent writes. An empty configuration folder is not enough. `widpad setup` shows what WID found.
 
-WID keeps comments, other settings and the options that you add to its entry. It refuses to replace a `wid` entry of another installation that still exists, and to change a file that is read-only or not UTF-8 text. The Agents page then shows the reason. When WID starts, it brings its own entries and instructions up to date, so remove them with the switch and not by hand. Turning an agent off removes only what WID added. With the npm package, `wid hook-install claude` adds an optional reminder at the start of each Claude Code session.
+WID keeps comments, other settings and the options that you add to its entry. It refuses to replace a `wid` entry of another installation that still exists, and to change a file that is read-only or not UTF-8 text. The Agents page then shows the reason. When WID starts, it brings its own entries and instructions up to date, so remove them with the switch and not by hand. Turning an agent off removes only what WID added. With the npm package, `widpad hook-install claude` adds an optional reminder at the start of each Claude Code session.
 
 ## Data and privacy
 
@@ -294,7 +296,7 @@ WID listens only on `127.0.0.1` and refuses requests from other sites.
 
 - **Browser:** the dashboard opens a session of 30 minutes and renews it by itself. On Windows, WID opens it only for a browser of your Windows account and session. While Windows has not confirmed the browser, the page says so and tries again. On other systems, any browser on the computer can open it.
 - **Agents over stdio**, the default: they read the local key by themselves and start WID when it is not running. Before they send anything, they check that the program on the port holds the same key.
-- **Programs that use the address:** send the key that `wid access` prints, as `Authorization: Bearer <key>`. The MCP address is `http://127.0.0.1:4318/mcp/{agent}`, with `codex`, `claude`, `cursor`, `copilot`, `gemini` or `opencode`. The agent must be turned on.
+- **Programs that use the address:** send the key that `widpad access` prints, as `Authorization: Bearer <key>`. The MCP address is `http://127.0.0.1:4318/mcp/{agent}`, with `codex`, `claude`, `cursor`, `copilot`, `gemini` or `opencode`. The agent must be turned on.
 
 Cloud agents cannot reach this address.
 
@@ -328,7 +330,7 @@ The next update converts that journal again. What the newer version recorded is 
 
 ### External PostgreSQL
 
-To use your own PostgreSQL, set `WID_DATABASE_URL` in the environment of the server. Use a database only for WID, which creates `wid_*` tables in it. WID does not store the address, back up this database or move records between the two, and `wid autostart` is not available with it. The tests run the same SQL on embedded PostgreSQL, not on an external server.
+To use your own PostgreSQL, set `WID_DATABASE_URL` in the environment of the server. Use a database only for WID, which creates `wid_*` tables in it. WID does not store the address, back up this database or move records between the two, and `widpad autostart` is not available with it. The tests run the same SQL on embedded PostgreSQL, not on an external server.
 
 The first start of 0.14 converts the tables of an earlier version and keeps them as `wid_tasks_before_0_14`, `wid_events_before_0_14` and `wid_commands_before_0_14`. Earlier versions cannot use the new tables, so update every computer that shares the database.
 
@@ -339,15 +341,15 @@ With the Windows installer, the service starts WID when you sign in and checks i
 With npm on Windows, a scheduled task of your account, with limited privileges, does the same without the updates:
 
 ```sh
-wid autostart install
-wid autostart status
+widpad autostart install
+widpad autostart status
 ```
 
-The task starts at logon and again every minute if it ended. `repair` adds this recovery to an older task, and `remove` stops WID and removes the task. On other systems, use your own process manager with `wid start`.
+The task starts at logon and again every minute if it ended. `repair` adds this recovery to an older task, and `remove` stops WID and removes the task. On other systems, use your own process manager with `widpad start`.
 
-`wid stop` keeps WID stopped until `wid start`, also with the service or the task. `wid status` shows the address, the state, the data folder and the logs. `wid --help` lists the commands.
+`widpad stop` keeps WID stopped until `widpad` or `widpad start`, also with the service or the task. `widpad status` shows the address, the state, the data folder and the logs. `widpad --help` lists the commands.
 
-To update the npm package, run `npx wid-diary@latest`. It starts WID again with the new version. A scheduled task from version 0.14 or earlier keeps npm from replacing the package on Windows, so run `wid autostart remove` before that update and `wid autostart install` after it.
+To update the npm package, run `npx widpad@latest`. It starts WID again with the new version.
 
 An agent also starts WID when it is not running. If that agent runs inside an app that Windows isolates, such as the Claude desktop app, the files that WID then creates are visible only to that app. Use the scheduled task or the Windows installer to avoid this.
 
@@ -358,12 +360,12 @@ Open agent sessions go on working through an update from 0.14 or later. WID is a
 When you uninstall WID in Windows, it also takes everything that it added out of your agents. With npm, do this first:
 
 ```sh
-wid stop
-wid disconnect
-npm uninstall -g wid-diary
+widpad stop
+widpad disconnect
+npm uninstall -g widpad
 ```
 
-If you use the scheduled task, run `wid autostart remove` instead of `wid stop`. `wid disconnect` names each file that it could not change. The journal stays in the data folder until you delete it, and a new installation continues it.
+If you use the scheduled task, run `widpad autostart remove` instead of `widpad stop`. `widpad disconnect` names each file that it could not change. The journal stays in the data folder until you delete it, and a new installation continues it.
 
 ## Development
 

@@ -39,7 +39,7 @@ export const isInstalledProgram = (cliPath: string) =>
 
 // The installer adds no command to PATH, so its terminal commands need the full paths.
 export const terminalCommand = (cliPath: string) =>
-  usesWindowsService() ? `& "${process.execPath}" "${cliPath}"` : 'wid';
+  usesWindowsService() ? `& "${process.execPath}" "${cliPath}"` : 'widpad';
 
 // PowerShell looks for a command in every module on the computer until it finds it. With the modules
 // of Azure, this took 20 to 40 seconds, longer than WID waits. These modules load without a search.

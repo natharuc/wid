@@ -101,7 +101,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm pack
       - name: Install the package, update the published version while an agent uses it, and remove it
-        run: node packaging/npm/test-install.mjs wid-diary-*.tgz ${{ runner.os == 'Windows' && '--autostart' || '' }}
+        run: node packaging/npm/test-install.mjs widpad-*.tgz ${{ runner.os == 'Windows' && '--autostart' || '' }}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

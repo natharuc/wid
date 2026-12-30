@@ -110,8 +110,8 @@ export function ConnectionScreen() {
         {connection === 'offline' && (
           <p className="text-sm text-base-content/70">
             This page connects as soon as WID answers. If it takes more than a minute, restart the
-            WID service in Windows Services. If you installed WID with npm, run{' '}
-            <code>wid start</code> in a terminal.
+            WID service in Windows Services. If you installed WID with npm, run <code>widpad</code>{' '}
+            in a terminal.
           </p>
         )}
         <div className="card-actions">

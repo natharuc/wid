@@ -67,12 +67,12 @@ export async function networkCommand(
       'Pass --confirm to delete stored network snapshots. Pause or disable recording first.',
     );
   if (!command || !['status', 'report', 'pause', 'resume', 'disable', 'purge'].includes(command))
-    throw new Error('Use wid network access|status|enable|pause|resume|disable|report|purge.');
+    throw new Error('Use widpad network access|status|enable|pause|resume|disable|report|purge.');
   const key = await files.getAccessKey();
   if (!key) {
     if (command === 'status')
       return console.log(JSON.stringify({ available: true, state: 'disabled' }));
-    throw new Error('Run wid network access in your local terminal to provision owner access.');
+    throw new Error('Run widpad network access in your local terminal to provision owner access.');
   }
   if (command === 'status' || command === 'report') {
     const response = await request(directory, key, command === 'report' ? 'export' : 'status');
@@ -122,7 +122,7 @@ export async function aiCommand(
 ) {
   if (extra || (command !== 'import' && command !== 'report'))
     throw new Error(
-      'Use wid ai report or pipe authorized aggregate JSON into wid ai import --consent.',
+      'Use widpad ai report or pipe authorized aggregate JSON into widpad ai import --consent.',
     );
   if (process.platform !== 'win32')
     throw new Error('AI reports require the local Windows Network workspace.');
@@ -130,7 +130,9 @@ export async function aiCommand(
   if (command === 'report') {
     const key = await files.getAccessKey();
     if (!key)
-      throw new Error('Run wid network access in your local terminal to provision owner access.');
+      throw new Error(
+        'Run widpad network access in your local terminal to provision owner access.',
+      );
     const response = await request(directory, key, 'ai?days=30');
     return console.log(JSON.stringify(await response.json(), null, 2));
   }
@@ -151,7 +153,7 @@ export async function aiCommand(
 export async function securityReportCommand(directory: string) {
   const key = await new NetworkFiles(directory).getAccessKey();
   if (!key)
-    throw new Error('Run wid network access in your local terminal to provision owner access.');
+    throw new Error('Run widpad network access in your local terminal to provision owner access.');
   const report = await request(directory, key, 'security-export');
   console.log(JSON.stringify(await report.json(), null, 2));
 }

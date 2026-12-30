@@ -198,7 +198,7 @@ export function createApp(options: {
     const { timezone: zone, damagedFile } = await settings.read();
     res.json({
       version: VERSION,
-      command: options.command ?? 'wid',
+      command: options.command ?? 'widpad',
       revision: await work.revision(),
       timezone: zone,
       today: localDay(new Date().toISOString(), zone),
@@ -462,7 +462,7 @@ export function createApp(options: {
   );
   app.post('/api/shutdown', (_req, res) => {
     if (res.locals.caller === 'browser')
-      return res.status(403).json({ error: 'Stop WID with the wid stop command.' });
+      return res.status(403).json({ error: 'Stop WID with the widpad stop command.' });
     res.json({ stopped: true });
     setTimeout(() => options.onShutdown?.(), 50);
   });
