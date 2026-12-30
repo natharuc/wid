@@ -223,8 +223,10 @@ try {
       const mac = process.platform === 'darwin';
       const opener = join(prefix, 'bin', mac ? 'open' : 'xdg-open');
       await writeFile(opener, '#!/bin/sh\necho "$1" >> "$HOME/opened"\n', { mode: 0o755 });
-      for (const command of ['npx --yes widpad@latest', 'widpad'])
-        await type(mac ? `script -q /dev/null ${command}` : `script -qec "${command}" /dev/null`);
+      // Node.js gives a program a socket as its input, and the script of macOS accepts only a pipe.
+      const atTerminal = (command) =>
+        mac ? `true | script -q /dev/null ${command}` : `script -qec "${command}" /dev/null`;
+      for (const command of ['npx --yes widpad@latest', 'widpad']) await type(atTerminal(command));
       assert.equal(await readFile(join(home, 'opened'), 'utf8'), `${url}\n${url}\n`);
     });
   await test('an agent starts WID after a restart of the computer', async () => {
