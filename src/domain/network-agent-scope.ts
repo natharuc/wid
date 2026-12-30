@@ -26,6 +26,7 @@ const distinguishableProcesses = new Set([
   'gemini',
   'deepseek',
   'perplexity',
+  'replit',
   'ollama',
   'ollama app',
   'lm studio',

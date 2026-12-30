@@ -20,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parse as parseToml } from 'smol-toml';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { AgentManager } from '../src/infrastructure/agents.js';
-import { agentPaths, isInstalled } from '../src/infrastructure/agent-catalog.js';
+import { agentPaths, isInstalled, usedApplications } from '../src/infrastructure/agent-catalog.js';
 import { changeAgentFiles, editAgentFiles } from '../src/infrastructure/agent-files.js';
 import { agentIds, replaceFile, SettingsStore } from '../src/infrastructure/settings.js';
 import { configureAgentTelemetry } from '../src/infrastructure/agent-telemetry-configuration.js';
@@ -121,6 +121,22 @@ test('folders that other programs create are not an installed agent', () =>
       `${applicationData ?? '.config'}/Code/User/globalStorage/github.copilot-chat/one.json`,
     );
     assert.equal(await isInstalled('copilot', home), true);
+  }));
+
+test('the desktop app of Replit is known by the file that only it writes', () =>
+  temporaryHome(async ({ home, manager, write }) => {
+    const folder =
+      process.platform === 'win32'
+        ? 'AppData/Roaming'
+        : process.platform === 'darwin'
+          ? 'Library/Application Support'
+          : '.config';
+    await write(`${folder}/Replit/another-program.json`);
+    assert.deepEqual(await usedApplications(home), []);
+    await write(`${folder}/Replit/Local State`);
+    assert.deepEqual(await usedApplications(home), ['replit']);
+    // WID cannot configure it, so it never becomes one of the connected agents.
+    assert.deepEqual(await manager.connectInstalled(), []);
   }));
 
 test('a conflict changes nothing, is reported once and ends when it is solved', () =>

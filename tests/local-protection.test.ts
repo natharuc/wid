@@ -54,6 +54,7 @@ test('AI classification uses exact process aliases and reports the evidence rule
   });
   assert.equal(classifyApplication('llmster')?.service, 'LM Studio');
   assert.equal(classifyApplication('Codex.exe')?.service, 'Codex');
+  assert.equal(classifyApplication('Replit.exe')?.service, 'Replit');
   assert.equal(classifyApplication('gemini-cli')?.service, 'Gemini');
   assert.equal(classifyApplication('github-copilot')?.service, 'GitHub Copilot');
   for (const application of [

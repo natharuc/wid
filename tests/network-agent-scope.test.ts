@@ -23,6 +23,7 @@ test('exact detected executable names can supplement agent visibility without br
     ' GEMINI.EXE ',
     ' Ollama App.exe ',
     'ollama app',
+    'Replit.exe',
     'Codex.EXE',
     'codex.exe.exe',
     'node.exe',
@@ -38,7 +39,7 @@ test('exact detected executable names can supplement agent visibility without br
   ];
   assert.deepEqual(
     suggestAgentApplications([{ id: 'codex', detected: true, enabled: true }], executableNames),
-    ['chatgpt', 'codex', 'gemini', 'ollama app'],
+    ['chatgpt', 'codex', 'gemini', 'ollama app', 'replit'],
   );
 });
 

@@ -18,6 +18,7 @@ import { instanceId } from './infrastructure/runtime-identity.js';
 import { acquireRuntimeLease } from './infrastructure/runtime-lease.js';
 import { RuntimeLog, diagnosticError } from './infrastructure/runtime-log.js';
 import { isStandardDataDir } from './infrastructure/settings.js';
+import { usedApplications } from './infrastructure/agent-catalog.js';
 import { NetworkFiles } from './infrastructure/network-files.js';
 import { NetworkSnapshots } from './application/network-snapshots.js';
 import { WindowsNetworkCollector } from './infrastructure/windows-network-collector.js';
@@ -55,7 +56,8 @@ export async function runServer(directory: string) {
   const callTelemetry = new AiCallTelemetry(new AiCallTelemetryFiles(privateNetwork));
   const risk = new NetworkRisk(new NetworkRiskFiles(directory));
   const { settings, agents } = composition(directory);
-  const detectNetworkApplications = async () => suggestAgentApplications(await agents.list());
+  const detectNetworkApplications = async () =>
+    suggestAgentApplications(await agents.list(), await usedApplications());
   const network = new NetworkSnapshots(
     new WindowsNetworkCollector(),
     networkFiles,

@@ -1,6 +1,6 @@
 import type { AiCatalogRule } from './ai-usage.js';
 
-export const AI_APP_CATALOG_VERSION = 4;
+export const AI_APP_CATALOG_VERSION = 5;
 export const bundledAiRules: readonly AiCatalogRule[] = [
   {
     id: 'chatgpt',
@@ -60,6 +60,13 @@ export const bundledAiRules: readonly AiCatalogRule[] = [
     category: 'browser',
   },
   { id: 'opencode', service: 'OpenCode', aliases: ['opencode'], domains: [], category: 'ide-cli' },
+  {
+    id: 'replit',
+    service: 'Replit',
+    aliases: ['replit'],
+    domains: ['replit.com'],
+    category: 'desktop',
+  },
   {
     id: 'ollama',
     service: 'Ollama',

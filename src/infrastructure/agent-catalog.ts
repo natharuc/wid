@@ -103,6 +103,13 @@ export async function isInstalled(id: AgentId, home = homedir()): Promise<boolea
   );
 }
 
+// Apps that WID recognizes on the network and cannot configure. The agent of Replit runs in the
+// cloud, so its desktop app is the only part of it on this computer.
+export async function usedApplications(home = homedir()): Promise<string[]> {
+  const { applicationData } = locations(home);
+  return (await exists(join(applicationData, 'Replit', 'Local State'))) ? ['replit'] : [];
+}
+
 export interface AgentPaths {
   config: string;
   directory: string;
