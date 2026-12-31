@@ -31,17 +31,15 @@ async function offer(file, version) {
   await copyFile(file, join(cwd, 'wid.tgz'));
   execFileSync('tar', ['-xzf', 'wid.tgz'], { cwd });
   const manifest = JSON.parse(await readFile(join(cwd, 'package', 'package.json'), 'utf8'));
-  if (version || manifest.name !== 'widpad') {
-    manifest.name = 'widpad';
-    manifest.version = version ?? manifest.version;
+  if (version) {
+    manifest.version = version;
     await writeFile(join(cwd, 'package', 'package.json'), JSON.stringify(manifest));
-  }
-  if (version)
     await writeFile(
       join(cwd, 'package', 'dist', 'server', 'version.js'),
       `export const VERSION = '${version}';\n`,
     );
-  execFileSync('tar', ['-czf', 'wid.tgz', 'package'], { cwd });
+    execFileSync('tar', ['-czf', 'wid.tgz', 'package'], { cwd });
+  }
   versions.set(manifest.version, { manifest, content: await readFile(join(cwd, 'wid.tgz')) });
   return manifest.version;
 }
@@ -173,8 +171,7 @@ try {
     await mkdir(dirname(join(home, path)), { recursive: true });
     await writeFile(join(home, path), content);
   }
-  // Until 0.15, the package had another name.
-  const published = await (await fetch('https://registry.npmjs.org/wid-diary/latest')).json();
+  const published = await (await fetch('https://registry.npmjs.org/widpad/latest')).json();
   const publishedFile = join(work, 'published.tgz');
   const download = await fetch(published.dist.tarball);
   await writeFile(publishedFile, Buffer.from(await download.arrayBuffer()));
@@ -240,10 +237,8 @@ try {
   await test('WID leaves nothing in the agents when it is removed', remove);
 
   await offer(publishedFile);
-  // Before 0.15, WID did not start on a computer with many PowerShell modules, as those of GitHub.
-  if (published.version.startsWith('0.14.')) env.PSModulePath = '';
   await type(`npm install -g widpad@${published.version}`);
-  await type(`node "${join(program, 'bin', 'wid.mjs')}" start --background`);
+  await type('widpad start --background');
   assert.equal(await health(), published.version);
   await agentsUseWid();
   const next = await offer(packageFile, '99.0.0');
@@ -254,7 +249,6 @@ try {
       context: 'Update test',
       idempotencyKey: 'npm:create',
     });
-    delete env.PSModulePath;
     let updating = true;
     const update = type('npx --yes widpad@latest').finally(() => (updating = false));
     let records = 1;
